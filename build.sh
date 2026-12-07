@@ -58,13 +58,10 @@ check_host() {
     log "checking host dependencies"
 
     local missing=()
-    # Hard requirements for the ISO build itself. grub-mkstandalone and
-    # syslinux are needed because bootmodes includes uefi.grub and bios.syslinux;
-    # mkfs.fat/mcopy build the EFI system partition image. openssl generates the
-    # live-user password hash and is checked here so a stripped-down build host
-    # fails before pacstrap.
+    # Hard requirements for the ISO build itself. syslinux builds the
+    # bios.syslinux path; mkfs.fat/mcopy build the EFI system partition image.
     for cmd in mkarchiso pacman pacman-key xorriso mksquashfs curl git openssl gpg \
-               grub-mkstandalone syslinux mkfs.fat mcopy; do
+               syslinux mkfs.fat mcopy; do
         command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
     done
 

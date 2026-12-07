@@ -3,7 +3,7 @@
 #
 # Only variables consumed by mkarchiso belong here. mkarchiso substitutes
 # %ARCHISO_LABEL%, %INSTALL_DIR%, %ARCH%, %KERNEL_PARAMS% and
-# %ARCHISO_UUID% in the efiboot/, syslinux/ and grub/ trees.
+# %ARCHISO_UUID% in the efiboot/ and syslinux/ trees.
 #
 # NOTE ON FILE MODES: mkarchiso copies airootfs with mode 644/755 and
 # ownership root:root. Anything that must be executable *must* appear in
@@ -24,11 +24,11 @@ arch="x86_64"
 # want PXE images; it needs mkinitcpio-nfs-utils and a dhcp server.
 buildmodes=('iso')
 
-# Three independent boot paths:
-#   bios.syslinux   — legacy BIOS, works on every old laptop
-#   uefi.systemd-boot — default UEFI path, readable and patchable
-#   uefi.grub       — fallback when firmware dislikes systemd-boot
-bootmodes=('bios.syslinux' 'uefi.systemd-boot' 'uefi.grub')
+# Two independent boot paths. Recent archiso refuses to build uefi.systemd-boot
+# and uefi.grub into the same image (both claim the same EFI boot path), so
+# systemd-boot is the UEFI path and syslinux covers legacy BIOS. The GRUB tree
+# was removed rather than left as dead configuration.
+bootmodes=('bios.syslinux' 'uefi.systemd-boot')
 
 pacman_conf="pacman.conf"
 

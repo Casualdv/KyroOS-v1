@@ -64,7 +64,6 @@ kyroos/
 │   │                            → cachyos → core → extra → multilib
 │   ├── efiboot/                 systemd-boot entry
 │   ├── syslinux/                BIOS menu (with a nomodeset recovery entry)
-│   ├── grub/                    UEFI GRUB fallback + loopback.cfg
 │   └── airootfs/
 │       ├── etc/                 sysctl, udev, modprobe, systemd, greetd, skel
 │       ├── usr/local/bin/       hw-tune, power-profile, thermal, installer, …
@@ -229,7 +228,7 @@ templates, in that order; the build never fails over this step.
 already contain microcode, so a boot entry that hardcodes them can point at a
 missing file. The `microcode` hook embeds **both** vendors ahead of everything
 else, with no way to misconfigure it. `nomodeset` recovery entries exist in
-syslinux and GRUB.
+syslinux.
 
 ### 7. `/etc/group` and `/etc/gshadow` are deliberately not shipped
 The `filesystem` package owns them and defines the numeric GIDs that udev rules
@@ -277,7 +276,7 @@ sudo ./build.sh
 `build.sh` performs, in order:
 
 1. host dependency checks (archiso, pacman, mkarchiso, xorriso, squashfs,
-   grub, syslinux, dosfstools/mtools, curl, openssl; qemu/OVMF are checked and
+   syslinux, dosfstools/mtools, curl, openssl; qemu/OVMF are checked and
    reported for the boot test);
 2. an **isolated** pacman keyring in `.cache/keyring` — Arch keys plus CachyOS
    key `F3B607488DB35A47` — seeded into
