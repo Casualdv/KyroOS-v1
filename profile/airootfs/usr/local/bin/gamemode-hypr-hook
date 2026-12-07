@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# KyroOS — GameMode <-> Hyprland bridge.
+#
+# 'gamemoderun %command%' runs this with 'start' before the game and 'end'
+# after it (wired through [custom] in /etc/gamemode.ini).
+#
+# Why strip decorations at all: on an iGPU, full-screen blur + shadows can cost
+# 15-25% of the frame budget, and on a dGPU they cost a few watts of otherwise
+# unneeded power. Neither is visible while a game is fullscreen.
+#
+# Everything is best-effort: if hyprctl is missing or the compositor is not
+# running, this must still exit 0 or GameMode will report a failure to Steam.
+
+set -uo pipefail
+
+MODE="${1:-start}"
+
+log() { printf '[gamemode-hypr] %s\n' "$*"; }
+
+# hyprctl needs the user's runtime dir; gamemoderun inherits it, but be explicit
+# because this also runs from a Steam-launched shell.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+if ! command -v hyprctl >/dev/null 2>&1; then
+    log "hyprctl not found; nothing to do"
+    exit 0
+fi
+
+if ! hyprctl version >/dev/null 2>&1; then
+    log "Hyprland not reachable; nothing to do"
+    exit 0
+fi
+
+case "$MODE" in
+    start)
+        hyprctl --batch 'keyword decoration:blur:enabled false ; keyword decoration:shadow:enabled false ; keyword animations:enabled false' >/dev/null 2>&1 || true
+        # Also stop the compositor from doing damage-tracking work it cannot
+        # finish in time; games present full frames anyway.
+        hyprctl keyword misc:vfr true >/dev/null 2>&1 || true
+        log "decorations disabled for gameplay"
+
+        # NVIDIA: force maximum clocks for the duration of the session.
+        if command -v nvidia-smi >/dev/null 2>&1; then
+            nvidia-smi -pm 1 >/dev/null 2>&1 || true
+            log "nvidia persistence mode on"
+        fi
+        ;;
+
+    end)
+        # Re-materialise the boot-time tier profile, then reload. Reloading
+        # re-sources hw-profile.conf, which is the single source of truth for
+        # this machine's decoration budget. That is more robust than trying to
+        # remember what we turned off.
+        if [[ -r /run/kyroos/hw-profile.conf ]]; then
+            cp -f /run/kyroos/hw-profile.conf "${HOME}/.config/hypr/hw-profile.conf" 2>/dev/null || true
+        fi
+        hyprctl reload >/dev/null 2>&1 || true
+        log "hardware profile re-applied (tier: $(cat /run/kyroos/hw-tier 2>/dev/null || echo unknown))"
+
+        # Restore the power policy for the *current* AC state.
+        AC_ONLINE=unknown
+        for ps in /sys/class/power_supply/*/online; do
+            [[ -r "$ps" ]] || continue
+            AC_ONLINE="$(cat "$ps" 2>/dev/null || echo unknown)"
+            break
+        done
+        case "$AC_ONLINE" in
+            1) /usr/local/bin/kyroos-power-profile ac >/dev/null 2>&1 || true ;;
+            0) /usr/local/bin/kyroos-power-profile battery >/dev/null 2>&1 || true ;;
+        esac
+        ;;
+    *)
+        log "usage: ${0##*/} {start|end}"
+        exit 2
+        ;;
+esac
+
+exit 0

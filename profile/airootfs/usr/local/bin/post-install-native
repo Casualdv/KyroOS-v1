@@ -1,0 +1,319 @@
+#!/usr/bin/env bash
+# KyroOS — bare-metal post-install optimiser.
+#
+# The live ISO ships generic-but-optimised binaries (x86-64-v3). This tool
+# takes an *installed* system the last step further, on the machine it will
+# actually run on.
+#
+# Usage:
+#   sudo post-install-native --kernel
+#   sudo post-install-native --undervolt -15
+#   sudo post-install-native --cool-mode
+#   sudo post-install-native --undervolt -15 --cool-mode --kernel
+#   post-install-native --verify
+#
+# Design rules:
+#   * Every mode is idempotent and can be re-run.
+#   * Anything that could brick boot (a locally compiled kernel) keeps the
+#     previous working kernel installed. We never remove linux-cachyos.
+#   * Unsupported hardware is a clean exit 0 with an explanation, never a
+#     half-applied tweak.
+
+set -uo pipefail
+
+log()  { printf '\033[1;35m::\033[0m %s\n' "$*"; }
+ok()   { printf '\033[1;32m ok \033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m !! \033[0m %s\n' "$*"; }
+die()  { printf '\033[1;31mERR \033[0m %s\n' "$*" >&2; exit 1; }
+
+need_root() { [[ $EUID -eq 0 ]] || die "this action needs root: sudo $0 $*"; }
+
+usage() {
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    exit 0
+}
+
+# ---------------------------------------------------------------- --kernel
+do_kernel() {
+    need_root --kernel
+    log "recording currently used modules for a lean initramfs/initrd set"
+    if ! command -v modprobed-db >/dev/null 2>&1; then
+        log "installing modprobed-db"
+        pacman -S --needed --noconfirm modprobed-db >/dev/null 2>&1 \
+            || warn "could not install modprobed-db"
+    fi
+    if command -v modprobed-db >/dev/null 2>&1; then
+        modprobed-db store || warn "modprobed-db store failed"
+        ok "module database updated ($(wc -l < /etc/modprobed.db 2>/dev/null || echo '?') entries)"
+    else
+        warn "modprobed-db not installed; skipping module recording"
+    fi
+
+    # paru needs a working makepkg toolchain on an archinstall-created system.
+    if ! command -v makepkg >/dev/null 2>&1; then
+        log "installing base-devel (makepkg toolchain)"
+        pacman -S --needed --noconfirm base-devel >/dev/null 2>&1 || true
+    fi
+
+    log "compiling linux-cachyos for this exact CPU (-march=native, thin LTO)"
+    local mk=/etc/makepkg.conf
+    local backup=/etc/makepkg.conf.kyroos.bak
+    [[ -f "$backup" ]] || cp -a "$mk" "$backup"
+
+    # Native tuning applies to the *kernel build only*; we restore the file
+    # afterwards so unrelated AUR builds keep the distro's reproducible flags.
+    {
+        printf '\n# --- kyroos native build (temporary) ---\n'
+        printf 'CFLAGS="-march=native -O3 -pipe -fno-plt"\n'
+        printf 'CXXFLAGS="-march=native -O3 -pipe -fno-plt"\n'
+        printf 'RUSTFLAGS="-C target-cpu=native"\n'
+        printf 'MAKEFLAGS="-j%s"\n' "$(nproc --all)"
+    } >>"$mk"
+
+    local rc=0
+    # _lto_mode=thin and _use_native are the knobs the linux-cachyos PKGBUILD
+    # understands. If a future PKGBUILD renames them, the build still succeeds
+    # with defaults — it just stops being as tight as we asked.
+    #
+    # paru refuses to run as root, and this script is normally invoked through
+    # sudo. Build as the invoking user; paru will ask that user's sudo for the
+    # final install step.
+    if command -v paru >/dev/null 2>&1; then
+        if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+            sudo -u "$SUDO_USER" -H env _lto_mode=thin _use_native=true \
+                paru -S --rebuild --noconfirm linux-cachyos linux-cachyos-headers || rc=$?
+        else
+            warn "no SUDO_USER; paru cannot build as root — run this mode as a normal user with sudo"
+            rc=1
+        fi
+    else
+        warn "paru missing; cannot rebuild the kernel from the CachyOS PKGBUILD"
+        rc=1
+    fi
+
+    cp -a "$backup" "$mk"
+    ok "makepkg.conf restored"
+
+    if (( rc == 0 )); then
+        ok "kernel rebuilt; rebooting will select it via the bootloader"
+        warn "previous kernel was NOT removed — keep it until the new one boots"
+        log "verify after reboot with: uname -r"
+    else
+        warn "kernel build failed; the installed kernel is untouched"
+    fi
+}
+
+# ------------------------------------------------------------- --undervolt
+do_undervolt() {
+    local offset="${1:--15}"
+    need_root --undervolt
+
+    # Accept -15 or 15 and normalise to a negative number.
+    offset="${offset#-}"
+    [[ "$offset" =~ ^[0-9]+$ ]] || die "--undervolt needs an integer, got '$1'"
+
+    if (( offset < 5 || offset > 25 )); then
+        die "offset must be between 5 and 25 (got $offset). Safe window is 5-25; 15 is the sweet spot."
+    fi
+    local co="-$offset"
+
+    if ! grep -qm1 'AuthenticAMD' /proc/cpuinfo; then
+        die "Curve Optimizer is AMD-only; this CPU is not AMD"
+    fi
+    if ! command -v ryzenadj >/dev/null 2>&1; then
+        warn "ryzenadj is not installed (it is AUR-only)"
+        # paru refuses to run as root, and this script is invoked through sudo.
+        # Hand the install back to the invoking user instead of failing.
+        if [[ -n "${SUDO_USER:-}" ]] && command -v paru >/dev/null 2>&1; then
+            log "installing ryzenadj-git as $SUDO_USER"
+            sudo -u "$SUDO_USER" -H paru -S --noconfirm ryzenadj-git \
+                || warn "paru failed; install it manually: paru -S ryzenadj-git"
+        else
+            log "install it first:  paru -S ryzenadj-git"
+        fi
+        if ! command -v ryzenadj >/dev/null 2>&1; then
+            log "then re-run:       sudo $0 --undervolt $offset"
+            return 1
+        fi
+    fi
+    if ! ryzenadj -i >/dev/null 2>&1; then
+        die "ryzenadj cannot reach the SMU on this machine (unsupported SoC, or not a laptop)"
+    fi
+
+    log "testing Curve Optimizer offset $co on all cores"
+    if ! ryzenadj "--set-coall=${co}" >/dev/null 2>&1; then
+        warn "this ryzenadj build does not support --set-coall"
+        warn "update it (paru -S ryzenadj-git) — no change was written"
+        return 1
+    fi
+
+    # Persist it. tctl/power limits stay owned by ryzen-thermal-boost so the
+    # two units cannot fight over the same SMU knobs.
+    cat >/etc/systemd/system/ryzen-undervolt.service <<EOF
+[Unit]
+Description=KyroOS Ryzen Curve Optimizer offset (${co})
+After=multi-user.target
+ConditionPathExists=/usr/bin/ryzenadj
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Re-applied on every boot: Curve Optimizer values live in the SMU and are
+# lost on power-off, not on reboot, but firmware resets them inconsistently.
+ExecStart=/usr/bin/ryzenadj --set-coall=${co}
+ExecStartPost=/usr/bin/ryzenadj -i
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+    systemctl daemon-reload
+    systemctl enable --now ryzen-undervolt.service >/dev/null 2>&1 \
+        || warn "unit written but could not be enabled"
+
+    ok "applied all-core Curve Optimizer offset $co and persisted ryzen-undervolt.service"
+    cat <<'EOT'
+
+  What to watch for in the next 24h:
+    * random reboots / segfaults / GPU driver resets  -> too aggressive
+    * if unstable, step back: sudo post-install-native --undervolt 10
+    * check effective clocks with: watch -n1 "ryzenadj -i | head -20"
+EOT
+}
+
+# ------------------------------------------------------------ --cool-mode
+do_cool_mode() {
+    need_root --cool-mode
+    mkdir -p /etc/kyroos
+    printf 'cool\n' >/etc/kyroos/thermal-mode
+    log "thermal-mode=cool written"
+
+    # ryzen-thermal-boost reads this file on every start, so a single file is
+    # the whole persistent state — no unit editing, no drift.
+    if [[ -x /usr/local/bin/ryzen-thermal-boost ]]; then
+        /usr/local/bin/ryzen-thermal-boost --cool || true
+    fi
+
+    # The ceiling is also asserted directly: ryzen-thermal-boost may have been
+    # rewritten or skipped, and "cool mode" is a promise about one number.
+    if command -v ryzenadj >/dev/null 2>&1 && ryzenadj -i >/dev/null 2>&1; then
+        ryzenadj --tctl-temp=80 >/dev/null 2>&1 \
+            && ok "ryzenadj Tctl ceiling set to 80C" \
+            || warn "ryzenadj rejected --tctl-temp=80 (firmware may lock it)"
+    fi
+
+    mkdir -p /etc/systemd/system/ryzen-thermal-boost.service.d
+    cat >/etc/systemd/system/ryzen-thermal-boost.service.d/cool-mode.conf <<'EOF'
+[Service]
+# Cool mode: Tctl <= 80C, conservative boost curve.
+ExecStart=
+ExecStart=/usr/local/bin/ryzen-thermal-boost --cool
+EOF
+    systemctl daemon-reload
+    systemctl restart ryzen-thermal-boost.service 2>/dev/null || true
+
+    ok "cool mode active: Tctl ceiling 80C, reduced sustained envelope"
+    log "revert with: sudo rm /etc/kyroos/thermal-mode /etc/systemd/system/ryzen-thermal-boost.service.d/cool-mode.conf"
+}
+
+# ---------------------------------------------------------------- --verify
+do_verify() {
+    local fail=0
+
+    check() { # check <label> <command...>
+        local label="$1"; shift
+        if "$@" >/dev/null 2>&1; then ok "$label"; else warn "$label"; fail=$((fail+1)); fi
+    }
+
+    echo
+    log "KyroOS verification report"
+    echo "---------------------------------------------------------------"
+
+    # Scheduler
+    if [[ -e /sys/kernel/sched_ext/root/ops ]]; then
+        ok "sched_ext active: $(cat /sys/kernel/sched_ext/root/ops 2>/dev/null)"
+    elif systemctl is-active --quiet scx.service 2>/dev/null; then
+        ok "scx.service running"
+    else
+        warn "scx (sched_ext) not active"; fail=$((fail+1))
+    fi
+    check "scx_lavd binary present" command -v scx_lavd
+
+    # Boot-time hardware tiering
+    if [[ -r /run/kyroos/hw.env ]]; then
+        ok "hardware tier: $(sed -n 's/^HW_TIER=//p' /run/kyroos/hw.env)"
+        sed 's/^/     /' /run/kyroos/hw.env
+    else
+        warn "/run/kyroos/hw.env missing (kyroos-hw-tune did not run)"
+        fail=$((fail+1))
+    fi
+
+    # ntsync (Wine/Proton without futex hacks)
+    if [[ -e /dev/ntsync ]]; then
+        ok "ntsync device present (/dev/ntsync)"
+    elif modinfo ntsync >/dev/null 2>&1; then
+        warn "ntsync module available but /dev/ntsync missing (load: modprobe ntsync)"
+        fail=$((fail+1))
+    else
+        warn "ntsync not available in this kernel"; fail=$((fail+1))
+    fi
+
+    # NVIDIA runtime D3
+    local nv_found=0
+    for dev in /sys/bus/pci/devices/*; do
+        [[ -r "$dev/vendor" ]] || continue
+        [[ "$(cat "$dev/vendor" 2>/dev/null)" == "0x10de" ]] || continue
+        nv_found=1
+        local status; status="$(cat "$dev/power/runtime_status" 2>/dev/null || echo unknown)"
+        local ctl;    ctl="$(cat "$dev/power/control" 2>/dev/null || echo unknown)"
+        if [[ "$status" == "suspended" ]]; then
+            ok "NVIDIA $(basename "$dev") runtime_status=suspended (D3cold path)"
+        else
+            warn "NVIDIA $(basename "$dev") runtime_status=$status control=$ctl (not sleeping)"
+            fail=$((fail+1))
+        fi
+    done
+    (( nv_found == 0 )) && log "no NVIDIA device — RTD3 check skipped (correct for AMD/Intel iGPU)"
+
+    # ZRAM
+    if [[ -b /dev/zram0 ]]; then
+        local algo; algo="$(sed -n 's/.*\[\([^]]*\)\].*/\1/p' /sys/block/zram0/comp_algorithm 2>/dev/null)"
+        ok "zram0 active, algorithm=$algo, size=$(( $(cat /sys/block/zram0/disksize 2>/dev/null || echo 0) / 1024 / 1024 ))MB"
+    else
+        warn "no zram0 device"; fail=$((fail+1))
+    fi
+
+    check "paru installed" command -v paru
+
+    # Vulkan ICDs
+    if compgen -G "/usr/share/vulkan/icd.d/*.json" >/dev/null; then
+        ok "Vulkan ICDs: $(ls /usr/share/vulkan/icd.d/ 2>/dev/null | tr '\n' ' ')"
+    else
+        warn "no Vulkan ICDs in /usr/share/vulkan/icd.d"; fail=$((fail+1))
+    fi
+
+    check "ryzenadj present" command -v ryzenadj
+
+    echo "---------------------------------------------------------------"
+    if (( fail == 0 )); then
+        ok "all checks passed"
+    else
+        warn "$fail check(s) need attention"
+    fi
+    return 0
+}
+
+# ------------------------------------------------------------------- main
+[[ $# -eq 0 ]] && usage
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --kernel)     do_kernel ;;
+        --undervolt)  shift; do_undervolt "${1:--15}" ;;
+        --cool-mode)  do_cool_mode ;;
+        --verify)     do_verify ;;
+        -h|--help)    usage ;;
+        *)            die "unknown option: $1 (try --help)" ;;
+    esac
+    shift
+done

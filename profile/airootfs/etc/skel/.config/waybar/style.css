@@ -1,0 +1,66 @@
+/* KyroOS — waybar theme.
+ * Kept intentionally small: a flat bar with one accent colour costs less CPU
+ * per frame than gradients/shadows, and matches the Hyprland border accent. */
+
+* {
+    border: none;
+    border-radius: 0;
+    font-family: "JetBrainsMono Nerd Font", monospace;
+    font-size: 12px;
+    min-height: 0;
+}
+
+window#waybar {
+    background: rgba(18, 18, 26, 0.88);
+    color: #dcdce4;
+    border-radius: 8px;
+}
+
+#workspaces button {
+    padding: 0 8px;
+    color: #8a8a94;
+    background: transparent;
+}
+
+#workspaces button.active {
+    color: #12121a;
+    background: #ff5c8a;
+    border-radius: 5px;
+}
+
+#workspaces button:hover {
+    background: rgba(255, 92, 138, 0.25);
+    border-radius: 5px;
+}
+
+#window {
+    color: #8a8a94;
+    padding-left: 12px;
+}
+
+#clock {
+    color: #f0f0f4;
+    font-weight: bold;
+}
+
+#cpu,
+#memory,
+#pulseaudio,
+#network,
+#battery,
+#tray {
+    padding: 0 10px;
+    color: #c8c8d0;
+}
+
+#battery.warning {
+    color: #f2d17a;
+}
+
+#battery.critical {
+    color: #ff5c8a;
+}
+
+#network.disconnected {
+    color: #ff5c8a;
+}

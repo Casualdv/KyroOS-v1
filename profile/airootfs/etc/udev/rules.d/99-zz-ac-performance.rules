@@ -1,0 +1,16 @@
+# KyroOS — AC/battery CPU policy switching
+#
+# WHY SYSTEMD_WANTS AND NOT RUN+=
+#   RUN+= runs synchronously inside the udev worker and is killed when the
+#   event times out. Everything we want to do here (powerprofilesctl, writing
+#   cpufreq knobs, possibly ryzenadj) can take longer than that, and a blocked
+#   udev worker stalls every other device event. Asking systemd for a oneshot
+#   unit instead is the correct, non-blocking pattern.
+#
+# TAG+="systemd" is required; without it systemd ignores ENV{SYSTEMD_WANTS}.
+
+SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ATTR{online}=="1", \
+  TAG+="systemd", ENV{SYSTEMD_WANTS}+="kyroos-power@ac.service"
+
+SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ATTR{online}=="0", \
+  TAG+="systemd", ENV{SYSTEMD_WANTS}+="kyroos-power@battery.service"

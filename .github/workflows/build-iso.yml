@@ -1,0 +1,92 @@
+name: build-iso
+
+# On-demand ISO build. This is the reproducible environment the project ships
+# with: an Arch container has mkarchiso, pacman and the toolchain, which is
+# exactly what build.sh requires. It also means anyone can produce a byte-for-
+# byte-comparable artifact without owning an Arch machine.
+on:
+  workflow_dispatch:
+    inputs:
+      omarchy_ref:
+        description: "Omarchy git ref to vendor"
+        required: false
+        default: "v4.6.0"
+      retention_days:
+        description: "Artifact retention (days)"
+        required: false
+        default: "14"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+      options: --privileged
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm --needed \
+            archiso arch-install-scripts squashfs-tools libisoburn \
+            dosfstools mtools syslinux grub git curl rsync openssl gnupg base-devel sudo which
+
+      - name: Import CachyOS signing key (isolated keyring is built by build.sh)
+        run: |
+          # The keyring used for the build is created by build.sh in .cache/keyring.
+          # This step only makes sure the key is reachable before we spend time
+          # on a build that would fail at the first cachyos-v3 package.
+          pacman-key --init
+          for ks in hkps://keyserver.ubuntu.com hkps://keys.openpgp.org; do
+            pacman-key --keyserver "$ks" --recv-keys F3B607488DB35A47 && break || true
+          done
+          pacman-key --lsign-key F3B607488DB35A47 || true
+
+      - name: Build ISO
+        env:
+          OMARCHY_REF: ${{ github.event.inputs.omarchy_ref }}
+        run: |
+          # Reproducible timestamps: derive from the commit, not from the clock.
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          chmod +x build.sh test-qemu.sh tools/*.sh
+          chmod +x profile/airootfs/root/customize_airootfs.sh profile/airootfs/usr/local/bin/*
+          ./build.sh
+
+      - name: Checksums
+        run: |
+          cd out
+          sha256sum ./*.iso | tee SHA256SUMS
+          echo "### ISO" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh ./*.iso >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyroos-iso
+          path: |
+            out/*.iso
+            out/*.sha256
+            out/SHA256SUMS
+          retention-days: ${{ github.event.inputs.retention_days }}
+          if-no-files-found: error
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            logs/
+            work/*.log
+          retention-days: 3
+          if-no-files-found: ignore

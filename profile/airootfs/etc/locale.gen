@@ -1,0 +1,3 @@
+# Only en_US is generated to keep the live image small and boot fast.
+# The installer (archinstall) lets the user pick their own locale afterwards.
+en_US.UTF-8 UTF-8

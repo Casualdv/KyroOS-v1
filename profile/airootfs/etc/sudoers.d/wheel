@@ -1,0 +1,4 @@
+# KyroOS live session: passwordless sudo for the wheel group.
+# This is a live ISO — there is nothing to protect on the ephemeral root, and
+# requiring a password for every pacman/paru call defeats the point.
+%wheel ALL=(ALL:ALL) NOPASSWD: ALL

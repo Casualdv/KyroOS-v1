@@ -1,0 +1,11 @@
+NAME="KyroOS"
+PRETTY_NAME="KyroOS"
+ID=kyroos
+ID_LIKE="arch cachyos"
+BUILD_ID=rolling
+ANSI_COLOR="38;2;255;92;138"
+HOME_URL="https://github.com/kyroos"
+DOCUMENTATION_URL="https://wiki.archlinux.org/"
+SUPPORT_URL="https://github.com/kyroos/issues"
+BUG_REPORT_URL="https://github.com/kyroos/issues"
+LOGO=kyroos

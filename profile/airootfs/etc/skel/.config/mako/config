@@ -1,0 +1,17 @@
+font=JetBrainsMono Nerd Font 10
+background-color=#12121aee
+text-color=#dcdce4
+border-color=#ff5c8a
+border-size=2
+border-radius=8
+padding=12
+margin=8
+width=380
+height=140
+anchor=top-right
+default-timeout=5000
+group-by=app-name
+
+[urgency=high]
+border-color=#ff5c8a
+default-timeout=0

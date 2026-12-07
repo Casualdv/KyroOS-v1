@@ -1,0 +1,19 @@
+# KyroOS — allow the NVIDIA dGPU to reach D3cold
+#
+# PCIe runtime PM is opt-in per device. Without these rules the dGPU stays in
+# D0 even when idle, so the laptop never gets the battery/thermal win.
+#
+# 0x030000 = VGA controller, 0x030200 = 3D controller (how laptop dGPUs
+# usually enumerate when an iGPU owns the display).
+
+# VGA-class NVIDIA
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x030000", ATTR{power/control}="auto"
+# 3D-controller-class NVIDIA (hybrid laptops)
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x030200", ATTR{power/control}="auto"
+
+# Audio function of the GPU must also be allowed to suspend, otherwise it holds
+# the whole GPU package awake.
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x040300", ATTR{power/control}="auto"
+
+# USB-C/Thunderbolt controller on the dGPU package.
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x0c0330", ATTR{power/control}="auto"

@@ -1,0 +1,227 @@
+# KyroOS — package manifest (x86_64)
+#
+# Every entry is checked against the live repository databases of cachyos-v3,
+# cachyos-core-v3, cachyos-extra-v3, cachyos, core, extra and multilib.
+# tools/validate-packages.sh re-runs that check before every build, so a package
+# disappearing upstream fails the build loudly instead of halfway through
+# pacstrap.
+#
+# Deliberate departures from a naive spec are marked [SUBST] / [DROP] with the
+# reason, because a silent substitution is how distros rot.
+
+# ---------------------------------------------------------------- kernel
+# linux-cachyos is the PREEMPT_DYNAMIC x86-64-v3 kernel; preempt=full on the
+# command line selects the low-latency scheduler at boot.
+linux-cachyos
+linux-cachyos-headers
+# [SUBST] nvidia-open-dkms -> linux-cachyos-nvidia-open
+# DKMS cannot build against a kernel that is not running at build time, and
+# mkarchiso does not run dkms for you: the ISO would ship an unbuildable
+# module. linux-cachyos-nvidia-open is the prebuilt open module for this exact
+# kernel. post-install-native --kernel switches an *installed* system to a
+# native, locally compiled kernel + module.
+linux-cachyos-nvidia-open
+nvidia-utils
+lib32-nvidia-utils
+nvidia-prime
+nvidia-settings
+
+# ------------------------------------------------------------- base system
+base
+base-devel
+sudo
+dkms
+git
+bc
+pahole
+
+# ------------------------------------------- package management (fast)
+paru
+# [SUBST] paru-bin -> paru (paru-bin is not published in the CachyOS repos;
+# paru is, and is already the prebuilt Rust binary).
+cachyos-rate-mirrors
+cachyos-keyring
+cachyos-mirrorlist
+pacman-contrib
+pkgfile
+aria2
+
+# ------------------------------- schedulers, memory, gaming performance
+scx-scheds
+ananicy-cpp
+# [SUBST] cachyos-ananicy-rules-git -> cachyos-ananicy-rules (the -git variant
+# is AUR-only; the packaged rules are the same data, versioned).
+cachyos-ananicy-rules
+cachyos-settings
+zram-generator
+gamemode
+lib32-gamemode
+mangohud
+lib32-mangohud
+gamescope
+vulkan-tools
+modprobed-db
+# No irqbalance on purpose: scx_lavd owns IRQ/task placement, and running
+# both fights for the same affinity masks.
+
+# ------------------------------------------- gaming compatibility layer
+steam
+# Steam itself is X11-first; XWayland is what makes the client and most
+# non-native games render at all under Hyprland.
+xorg-xwayland
+lutris
+wine-staging
+winetricks
+protontricks
+# [SUBST] proton-cachyos -> proton-cachyos-slr
+# Upstream split proton-cachyos into -native and -slr; -slr is the Steam
+# Linux Runtime build, which is the one Steam can actually launch.
+proton-cachyos-slr
+
+# --------------------------- universal CPU / GPU / Wi-Fi / audio stack
+amd-ucode
+intel-ucode
+mesa
+lib32-mesa
+vulkan-radeon
+lib32-vulkan-radeon
+vulkan-intel
+lib32-vulkan-intel
+intel-media-driver
+libva-intel-driver
+# [SUBST] libva-mesa-driver was merged into mesa; libva + the Vulkan drivers
+# cover the same decode path. libva-nvidia-driver adds NVDEC on the RTX 3050.
+libva
+libva-nvidia-driver
+vpl-gpu-rt
+xf86-video-amdgpu
+linux-firmware
+linux-firmware-nvidia
+wireless-regdb
+sof-firmware
+pipewire
+pipewire-alsa
+pipewire-pulse
+pipewire-jack
+wireplumber
+
+# ------------------------------------------ power / thermal / GPU control
+power-profiles-daemon
+thermald
+# [DROP] ryzenadj: not in any binary repo (AUR only). Putting it here would
+# break pacstrap. It is installed on demand by post-install-native --undervolt,
+# and ryzen-thermal-boost exits 0 cleanly when it is absent.
+lact
+
+# ------------------------- ultra-light pure-Wayland desktop (C/Rust stack)
+hyprland
+hyprlock
+hypridle
+waybar
+foot
+fuzzel
+mako
+swaybg
+swaylock
+swayidle
+grim
+slurp
+wl-clipboard
+wl-clip-persist
+cliphist
+wtype
+xdg-desktop-portal-hyprland
+xdg-desktop-portal-gtk
+polkit
+polkit-gnome
+greetd
+greetd-tuigreet
+networkmanager
+network-manager-applet
+nm-connection-editor
+bluez
+bluez-utils
+blueman
+pavucontrol
+brightnessctl
+playerctl
+nwg-look
+thunar
+thunar-volman
+gvfs
+udisks2
+firefox
+mpv
+imv
+zathura
+zathura-pdf-mupdf
+mousepad
+file-roller
+btop
+fastfetch
+eza
+bat
+fd
+ripgrep
+fzf
+ttf-jetbrains-mono-nerd
+noto-fonts
+noto-fonts-emoji
+adwaita-icon-theme
+adwaita-cursors
+papirus-icon-theme
+qt6-base
+qt6-declarative
+qt6-svg
+qt6-wayland
+qt6-imageformats
+xdg-user-dirs
+xdg-terminal-exec
+xdg-utils
+gnome-keyring
+libsecret
+
+# ------------------------------------------------------ system installer
+archinstall
+# [DROP] calamares: the CachyOS packages are cachyos-calamares-qt6-* and are
+# wired to CachyOS's own ISO layout, module configs and netinstall. Dropping a
+# half-configured Calamares into a foreign ISO produces a broken installer, so
+# archinstall is the supported path and gets a desktop launcher.
+arch-install-scripts
+
+# ------------------------------------------------------ live ISO plumbing
+mkinitcpio
+mkinitcpio-archiso
+mkinitcpio-nfs-utils
+syslinux
+grub
+efibootmgr
+dosfstools
+mtools
+zstd
+btrfs-progs
+e2fsprogs
+cryptsetup
+exfatprogs
+ntfsprogs
+f2fs-tools
+xfsprogs
+
+# --------------------------------------------- hardware inspection tools
+dmidecode
+pciutils
+usbutils
+lshw
+hdparm
+nvme-cli
+smartmontools
+ethtool
+iw
+wpa_supplicant
+dhcpcd
+rsync
+nano
+vim
+less
+which
+man-db

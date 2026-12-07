@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Install KyroOS
+Comment=Install this system to disk (archinstall)
+Exec=foot -e bash -lc "sudo install-kyroos; echo; read -rp 'Press Enter to close'"
+Icon=system-software-install
+Terminal=false
+Type=Application
+Categories=System;
+Keywords=install;setup;archinstall;

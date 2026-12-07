@@ -1,0 +1,18 @@
+[Unit]
+Description=KyroOS hardware tiering (ZRAM, compositor profile, turbo policy)
+Documentation=man:systemd-zram-setup@.service(8)
+# Must run after zram0 exists so it can upgrade the algorithm, and before the
+# session starts so the compositor profile is already on disk.
+After=local-fs.target systemd-zram-setup@zram0.service
+Wants=systemd-zram-setup@zram0.service
+Before=greetd.service display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/kyroos-hw-tune
+# Never let hardware detection delay or fail the boot.
+TimeoutStartSec=20
+
+[Install]
+WantedBy=multi-user.target

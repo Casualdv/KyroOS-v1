@@ -1,0 +1,91 @@
+########################################################################
+# KyroOS — archiso profile definition
+#
+# Only variables consumed by mkarchiso belong here. mkarchiso substitutes
+# %ARCHISO_LABEL%, %INSTALL_DIR%, %ARCH%, %KERNEL_PARAMS% and
+# %ARCHISO_UUID% in the efiboot/, syslinux/ and grub/ trees.
+#
+# NOTE ON FILE MODES: mkarchiso copies airootfs with mode 644/755 and
+# ownership root:root. Anything that must be executable *must* appear in
+# file_permissions below, otherwise it lands 0644 and silently fails to run.
+########################################################################
+
+iso_name="kyroos"
+iso_label="KYROOS_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
+iso_publisher="KyroOS <https://github.com/kyroos>"
+iso_application="KyroOS Live / Install Medium (x86-64-v3)"
+# YYYY.MM, per the release naming scheme: kyroos-2026.12-x86_64.iso
+iso_version="$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y.%m)"
+
+install_dir="kyroos"
+arch="x86_64"
+
+# 'iso' is the only buildmode we support. Add 'netboot' if you know you
+# want PXE images; it needs mkinitcpio-nfs-utils and a dhcp server.
+buildmodes=('iso')
+
+# Three independent boot paths:
+#   bios.syslinux   — legacy BIOS, works on every old laptop
+#   uefi.systemd-boot — default UEFI path, readable and patchable
+#   uefi.grub       — fallback when firmware dislikes systemd-boot
+bootmodes=('bios.syslinux' 'uefi.systemd-boot' 'uefi.grub')
+
+pacman_conf="pacman.conf"
+
+airootfs_image_type="squashfs"
+# zstd@15 is ~8-12% larger than xz -9e but decompresses far faster. On the
+# 4GB/low-core machines this ISO targets, boot time matters more than
+# download bytes, and zstd keeps one CPU core from pinning at 100% for
+# 30 seconds while the live root is mounted.
+airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '15' '-b' '1M')
+
+bootstrap_tarball_compression=('zstd' '-c' '-T0' '--auto-threads=logical' '--long' '-19')
+
+# Kernel command line (exact required set — do not reorder or drop tokens).
+# Rationale per token:
+#   nvidia_drm.modeset/fbdev=1  -> required for Wayland + an early framebuffer.
+#   amd_pstate=active           -> amd-pstate EPP driver instead of acpi-cpufreq.
+#   intel_pstate=active         -> same for Intel; ignored on AMD (and vice
+#                                  versa), so one image boots both correctly.
+#   preempt=full                -> low-latency desktop scheduling (linux-cachyos
+#                                  is PREEMPT_DYNAMIC, so this is a runtime choice).
+#   tsc=reliable clocksource=tsc-> skip slow clocksource probing; the TSC is
+#                                  invariant on every CPU this distro supports.
+#   nowatchdog                  -> no NMI watchdog, less idle power/heat.
+#   nvme_core.default_ps_max_latency_us=0 -> never let NVMe APST add latency.
+#   split_lock_detect=off       -> stop #AC traps from 32-bit game code
+#                                  (Proton/Wine) on modern cores.
+# The serial console tokens live in the boot-entry files, not here: they exist
+# only so test-qemu.sh can capture a boot log and must not be baked into the
+# release command line.
+kernel_params_x86_64="nvidia_drm.modeset=1 nvidia_drm.fbdev=1 amd_pstate=active intel_pstate=active preempt=full tsc=reliable clocksource=tsc nowatchdog nvme_core.default_ps_max_latency_us=0 split_lock_detect=off"
+
+# uid:gid:mode. /etc/shadow must not be world-readable; every helper script
+# must be executable or it is dead weight.
+file_permissions=(
+  ["/etc/shadow"]="0:0:400"
+  # sudo refuses world-readable drop-ins; 0440 is the documented maximum.
+  ["/etc/sudoers.d/wheel"]="0:0:440"
+  ["/etc/sudoers.d/10-live"]="0:0:440"
+  ["/root"]="0:0:750"
+  # Seeded by build.sh before mkarchiso runs. mkarchiso copies airootfs with
+  # 644/755, and gpg refuses to use a homedir that is not 0700, so this entry
+  # is load-bearing: without it the in-image keyring is unusable.
+  ["/etc/pacman.d/gnupg"]="0:0:700"
+  # /home/live is intentionally absent here: mkarchiso creates it from the UID
+  # 1000 entry in airootfs/etc/passwd, copies /etc/skel into it and chowns it
+  # recursively (mode 0750). Declaring it here would only emit a "does not
+  # exist" warning, because file_permissions runs before that step.
+
+  ["/usr/local/bin/kyroos-hw-tune"]="0:0:755"
+  ["/usr/local/bin/start-hyprland-smart"]="0:0:755"
+  ["/usr/local/bin/ryzen-thermal-boost"]="0:0:755"
+  ["/usr/local/bin/gamemode-hypr-hook"]="0:0:755"
+  ["/usr/local/bin/fast-update"]="0:0:755"
+  ["/usr/local/bin/post-install-native"]="0:0:755"
+  ["/usr/local/bin/install-kyroos"]="0:0:755"
+  ["/usr/local/bin/kyroos-power-profile"]="0:0:755"
+  ["/usr/local/bin/kyroos-welcome"]="0:0:755"
+
+  ["/root/customize_airootfs.sh"]="0:0:755"
+)

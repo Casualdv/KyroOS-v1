@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# KyroOS — first thing the user sees in a terminal.
+# Deliberately dependency-light: fastfetch is optional, everything else is coreutils.
+
+set -uo pipefail
+
+printf '\n'
+if command -v fastfetch >/dev/null 2>&1; then
+    fastfetch --logo none 2>/dev/null || true
+else
+    printf '  KyroOS\n'
+fi
+
+printf '\n'
+if [[ -r /run/kyroos/hw.env ]]; then
+    # shellcheck disable=SC1091
+    . /run/kyroos/hw.env
+    printf '  hardware tier : %s  (%s threads, %s MB RAM, gpu=%s)\n' \
+        "${HW_TIER:-?}" "${HW_CORES:-?}" "${HW_MEM_MB:-?}" "${HW_GPU:-?}"
+    printf '  zram          : %s\n' "${HW_ZRAM_ALGO:-?}"
+fi
+
+cat <<'EOT'
+
+  super+return   terminal        super+space  launcher
+  super+e        files           super+b      browser
+  super+q        close window    super+1..9   workspace
+  super+shift+q  logout          print         screenshot
+  super+shift+r  reload config
+
+  installer      install-kyroos
+  updates        fast-update
+  tweak          post-install-native --help
+
+EOT

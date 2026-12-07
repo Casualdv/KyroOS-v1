@@ -1,0 +1,16 @@
+# Build artifacts
+/work/
+/out/
+/logs/*.log
+/logs/OVMF_VARS_kyroos.fd
+
+# Generated keyring seeded into the profile at build time. Never commit a
+# trust store: it is machine-specific and contains private trust decisions.
+/profile/airootfs/etc/pacman.d/gnupg/
+
+# Caches
+/.cache/
+
+# Editor / OS noise
+.DS_Store
+*.swp

@@ -1,0 +1,23 @@
+# KyroOS — greetd
+#
+# Two sessions, on purpose:
+#
+#   [initial_session]  autologin the live user straight into the desktop.
+#                      A live ISO that stops at a login prompt is a live ISO
+#                      nobody evaluates.
+#
+#   [default_session]  tuigreet. This is what appears after a logout, and it is
+#                      how the user reaches a shell if the compositor fails to
+#                      start. Keeping it means a broken Hyprland is a 3-second
+#                      recovery instead of a dead machine.
+
+[terminal]
+vt = 1
+
+[default_session]
+command = "tuigreet --time --remember --remember-session --asterisks --cmd start-hyprland-smart --sessions /usr/share/wayland-sessions"
+user = "greeter"
+
+[initial_session]
+command = "start-hyprland-smart"
+user = "live"

@@ -1,0 +1,12 @@
+# KyroOS — scx scheduler selection
+#
+# scx_lavd is the latency-aware, cache-locality-aware scheduler designed for
+# gaming: it keeps a game's threads stuck to the same CCD/cache and prioritises
+# the threads that are actually runnable, instead of spreading them.
+#
+# --autopower lets it choose between its performance and powersave behaviours
+# from the CPU's own hints, so the same config is correct on a 4-core iGPU
+# laptop and on an 8-core gaming machine. That is the whole reason we do not
+# ship a per-hardware scheduler selection.
+SCX_SCHEDULER=scx_lavd
+SCX_FLAGS="--autopower"

@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# KyroOS — one-command system update.
+#
+# Ranking mirrors first matters: cachyos-rate-mirrors rewrites the mirrorlist
+# to the fastest reachable CachyOS hosts, which is what makes a 2GB update take
+# a couple of minutes instead of twenty. pkgfile -u rebuilds the filename index
+# used by the 'pkgfile' command and by shell completion.
+#
+# Aliases in /etc/skel/.bashrc:  up  -> fast-update
+#                                install -> paru -S
+
+set -uo pipefail
+
+log() { printf '\033[1;35m::\033[0m %s\n' "$*"; }
+die() { printf '\033[1;31m!!\033[0m %s\n' "$*" >&2; exit 1; }
+
+[[ $EUID -eq 0 ]] || die "run with sudo: sudo fast-update"
+
+log "ranking CachyOS mirrors"
+cachyos-rate-mirrors >/dev/null 2>&1 || log "mirror ranking failed; keeping current mirrorlist"
+
+log "refreshing pkgfile index"
+pkgfile -u >/dev/null 2>&1 || true
+
+log "updating system"
+if command -v paru >/dev/null 2>&1; then
+    # paru refuses to run as root. This script is normally called through sudo
+    # (the 'up' alias), so hand the build/install back to the invoking user.
+    if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+        sudo -u "$SUDO_USER" -H paru -Syu --noconfirm --combinedupgrade --batchinstall
+    else
+        log "running as root without SUDO_USER; using pacman (AUR packages will not update)"
+        pacman -Syu --noconfirm
+    fi
+else
+    log "paru not found; falling back to pacman (AUR packages will not update)"
+    pacman -Syu --noconfirm
+fi
+
+log "done — reboot if the kernel or a driver was updated"

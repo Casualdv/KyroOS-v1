@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# KyroOS — apply AC or battery CPU/power policy.
+#
+# Usage: kyroos-power-profile {ac|battery}
+#
+# Called by kyroos-power@ac.service / @battery.service, which are in turn
+# requested by /etc/udev/rules.d/99-zz-ac-performance.rules.
+#
+# Design notes:
+#   * Never fail the unit because one knob is missing. Laptops disagree wildly
+#     about which cpufreq files exist; a missing file is normal, not an error.
+#   * Turbo on AC, no turbo on battery. Disabling boost on battery is the
+#     single most effective way to stop a thin laptop from spiking to 90C and
+#     spinning its fan while merely browsing.
+#   * amd-pstate EPP and intel_pstate no_turbo are both handled, so the same
+#     script is correct on AMD, Intel and (vacuously) desktop CPUs.
+
+set -uo pipefail
+
+STATE="${1:-}"
+if [[ "$STATE" != "ac" && "$STATE" != "battery" ]]; then
+    echo "usage: ${0##*/} {ac|battery}" >&2
+    exit 2
+fi
+
+log() { printf '[kyroos-power] %s\n' "$*"; }
+
+# --- power-profiles-daemon ------------------------------------------------
+if command -v powerprofilesctl >/dev/null 2>&1; then
+    if [[ "$STATE" == "ac" ]]; then
+        powerprofilesctl set performance >/dev/null 2>&1 && log "profile=performance"
+    else
+        powerprofilesctl set balanced >/dev/null 2>&1 && log "profile=balanced"
+    fi
+fi
+
+# --- cpufreq boost (AMD + generic) ---------------------------------------
+BOOST=/sys/devices/system/cpu/cpufreq/boost
+if [[ -w "$BOOST" ]]; then
+    if [[ "$STATE" == "ac" ]]; then echo 1 >"$BOOST"; else echo 0 >"$BOOST"; fi
+    log "cpufreq/boost=$(cat "$BOOST")"
+fi
+
+# --- intel_pstate --------------------------------------------------------
+NO_TURBO=/sys/devices/system/cpu/intel_pstate/no_turbo
+if [[ -w "$NO_TURBO" ]]; then
+    # no_turbo is inverted: 1 means turbo DISABLED.
+    if [[ "$STATE" == "ac" ]]; then echo 0 >"$NO_TURBO"; else echo 1 >"$NO_TURBO"; fi
+    log "intel_pstate/no_turbo=$(cat "$NO_TURBO")"
+fi
+
+# --- energy performance preference ---------------------------------------
+# EPP is the modern, per-policy hint that amd-pstate/intel_pstate honour.
+if [[ "$STATE" == "ac" ]]; then WANT_EPP=performance; else WANT_EPP=power; fi
+for epp in /sys/devices/system/cpu/cpufreq/policy*/energy_performance_preference; do
+    [[ -w "$epp" ]] || continue
+    echo "$WANT_EPP" >"$epp" 2>/dev/null || true
+done
+log "epp=$WANT_EPP"
+
+# --- platform profile (firmware-level fan/thermal curve) -----------------
+# amd_pmf / ACPI platform_profile: "performance" or "low-power".
+for pp in /sys/firmware/acpi/platform_profile; do
+    [[ -w "$pp" ]] || continue
+    if [[ "$STATE" == "ac" ]]; then
+        echo "performance" >"$pp" 2>/dev/null || true
+    else
+        echo "low-power" >"$pp" 2>/dev/null || true
+    fi
+done
+
+# --- Razen/AMD sustained power envelope ----------------------------------
+# Re-apply the thermal envelope in the new state. ryzen-thermal-boost is a
+# no-op on Intel/desktop, and a no-op if ryzenadj is not installed.
+if [[ -x /usr/local/bin/ryzen-thermal-boost ]]; then
+    /usr/local/bin/ryzen-thermal-boost "--${STATE}" 2>/dev/null || true
+fi
+
+# --- NVIDIA PowerMizer ----------------------------------------------------
+# On battery prefer efficiency; on AC let the GPU ramp. Silently skipped when
+# the dGPU is runtime-suspended (the common idle case) or absent.
+if command -v nvidia-smi >/dev/null 2>&1; then
+    if [[ "$STATE" == "ac" ]]; then
+        nvidia-smi -pm 1 >/dev/null 2>&1 || true
+    else
+        nvidia-smi -pm 0 >/dev/null 2>&1 || true
+    fi
+fi
+
+log "state=$STATE applied"
+exit 0

@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# KyroOS — boot-time hardware tiering.
+#
+# Runs once per boot (kyroos-hw-tune.service) and answers one question:
+# "what kind of machine is this, and what should I turn off to keep it cool and
+# fast?" Everything downstream (Hyprland profile, ZRAM algorithm, turbo policy,
+# thermal ceiling) reads the result instead of re-detecting hardware.
+#
+# Tiers (the OR is load-bearing — a 6c/12t laptop with 8GB single-channel RAM
+# is memory-bound, not CPU-bound, and must still get the efficiency profile):
+#
+#   low          RAM <= 8192 MB  OR  threads <= 4
+#                lz4 ZRAM at 1.5x RAM, blur/shadows/animations OFF at idle.
+#   balanced     RAM > 8192 MB  AND  threads 6-8
+#                crisp animations, lightweight blur, lz4 ZRAM.
+#   performance  RAM >= 16384 MB  AND  threads >= 8
+#                full visual polish at the desktop, zstd ZRAM (<= 16 GB),
+#                aggressive AC boost policy; games still strip effects via
+#                gamemode-hypr-hook.
+#
+# Output:
+#   /run/kyroos/hw.env          shell-sourceable facts
+#   /run/kyroos/hw-profile.conf Hyprland snippet for this machine
+#   /etc/kyroos/hw-tier         one word, persisted for the installed system
+#
+# This script must never fail the boot. Every external call is guarded.
+
+set -uo pipefail
+
+STATE_DIR=/run/kyroos
+CONF_DIR=/etc/kyroos
+mkdir -p "$STATE_DIR" "$CONF_DIR"
+
+log() { printf '[hw-tune] %s\n' "$*"; }
+
+# ------------------------------------------------------------------ detect
+CORES="$(nproc --all 2>/dev/null || echo 1)"
+MEM_KB="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+MEM_MB=$(( ${MEM_KB:-0} / 1024 ))
+
+GPU_DETECT="none"
+if command -v lspci >/dev/null 2>&1; then
+    if lspci -nn 2>/dev/null | grep -qiE 'VGA compatible controller|3D controller'; then
+        if lspci -nn 2>/dev/null | grep -qE '\[10de:'; then
+            GPU_DETECT="nvidia"
+        elif lspci -nn 2>/dev/null | grep -qE '\[1002:'; then
+            GPU_DETECT="amd"
+        elif lspci -nn 2>/dev/null | grep -qE '\[8086:'; then
+            GPU_DETECT="intel"
+        else
+            GPU_DETECT="other"
+        fi
+    fi
+fi
+
+# A dGPU is present if an NVIDIA controller exists. AMD/Intel iGPUs are
+# integrated by definition, so they never count as dedicated.
+HAS_DGPU=0
+if [[ "$GPU_DETECT" == "nvidia" ]]; then HAS_DGPU=1; fi
+
+CPU_VENDOR="unknown"
+if grep -qm1 'AuthenticAMD' /proc/cpuinfo; then CPU_VENDOR="amd"
+elif grep -qm1 'GenuineIntel' /proc/cpuinfo; then CPU_VENDOR="intel"; fi
+
+# ---------------------------------------------------------------- tiering
+# The OR must be evaluated before the performance test: an 8-thread machine
+# with 8 GB does not qualify for either edge, and 16 GB with 4 threads must
+# stay in low because 4 threads cannot drive the compositor AND a game.
+TIER="balanced"
+if (( MEM_MB <= 8192 || CORES <= 4 )); then
+    TIER="low"
+elif (( MEM_MB >= 16384 && CORES >= 8 )); then
+    TIER="performance"
+fi
+
+log "cores=$CORES mem=${MEM_MB}MB gpu=$GPU_DETECT dgpu=$HAS_DGPU vendor=$CPU_VENDOR tier=$TIER"
+
+# ---------------------------------------------------------- ZRAM retuning
+# zram-generator created zram0 at boot with lz4 (the safe floor, see
+# /etc/systemd/zram-generator.conf). Only the performance tier has the CPU
+# headroom to gain ~35% more capacity per byte with zstd.
+#
+# Safety: the device is reset only when it holds no swapped pages. A live
+# re-compression would itself allocate memory — exactly wrong under pressure.
+ZRAM_ALGO="lz4"
+ZRAM_MB=$(( MEM_MB * 3 / 2 ))
+(( ZRAM_MB > 16384 )) && ZRAM_MB=16384
+(( ZRAM_MB < 1024 )) && ZRAM_MB=1024
+
+retune_zram() { # retune_zram <algo> <size_mb>
+    local algo="$1" mb="$2"
+    [[ -b /dev/zram0 && -r /sys/block/zram0/comp_algorithm ]] || return 1
+
+    # "Is anything actually swapped?" must be SwapTotal - SwapFree. zram0 is
+    # active at this point, so SwapTotal alone is always non-zero.
+    local total free used
+    total="$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+    free="$(awk '/^SwapFree:/  {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+    used=$(( ${total:-0} - ${free:-0} ))
+    (( used <= 0 )) || { log "swap in use; keeping lz4 this boot"; return 1; }
+
+    swapoff /dev/zram0 2>/dev/null || return 1
+    if echo 1 >/sys/block/zram0/reset 2>/dev/null \
+       && echo "$algo" >/sys/block/zram0/comp_algorithm 2>/dev/null \
+       && echo $(( mb * 1024 * 1024 )) >/sys/block/zram0/disksize 2>/dev/null \
+       && mkswap /dev/zram0 >/dev/null 2>&1 \
+       && swapon -p 100 /dev/zram0 2>/dev/null; then
+        return 0
+    fi
+
+    # Restore a usable lz4 device rather than leaving the machine with no swap.
+    echo 1 >/sys/block/zram0/reset 2>/dev/null || true
+    echo lz4 >/sys/block/zram0/comp_algorithm 2>/dev/null || true
+    echo $(( mb * 1024 * 1024 )) >/sys/block/zram0/disksize 2>/dev/null || true
+    mkswap /dev/zram0 >/dev/null 2>&1 || true
+    swapon -p 100 /dev/zram0 2>/dev/null || true
+    return 1
+}
+
+if [[ "$TIER" == "performance" ]] && (( CORES >= 6 )); then
+    if retune_zram zstd "$ZRAM_MB"; then
+        ZRAM_ALGO="zstd"
+        log "zram0 retuned to zstd (${ZRAM_MB}MB)"
+    fi
+elif [[ "$TIER" == "low" ]]; then
+    # lz4 is already the configured default. Re-assert it only if something
+    # else (a user, an image) left a slower algorithm in place.
+    if [[ -r /sys/block/zram0/comp_algorithm ]]; then
+        current="$(sed -n 's/.*\[\([^]]*\)\].*/\1/p' /sys/block/zram0/comp_algorithm 2>/dev/null)"
+        if [[ -n "$current" && "$current" != "lz4" ]]; then
+            retune_zram lz4 "$ZRAM_MB" && ZRAM_ALGO="lz4"
+        fi
+    fi
+fi
+
+# ------------------------------------------------------- compositor profile
+# 'blur' is by far the most expensive decoration on an iGPU: it is a per-frame
+# multi-pass gaussian over the whole screen. On low tier it is off entirely;
+# balanced gets one cheap pass; performance gets the full look.
+if [[ "$TIER" == "low" ]]; then
+    BLUR=false; BLUR_SIZE=2; BLUR_PASSES=1
+    SHADOW=false; SHADOW_RANGE=6
+    ANIM=false; ROUND=2
+elif [[ "$TIER" == "balanced" ]]; then
+    BLUR=true;  BLUR_SIZE=2; BLUR_PASSES=1
+    SHADOW=true; SHADOW_RANGE=8
+    ANIM=true;  ROUND=6
+else
+    BLUR=true;  BLUR_SIZE=4; BLUR_PASSES=2
+    SHADOW=true; SHADOW_RANGE=12
+    ANIM=true;  ROUND=8
+fi
+
+cat >"$STATE_DIR/hw-profile.conf" <<EOF
+# Generated by kyroos-hw-tune at $(date -u +%Y-%m-%dT%H:%M:%SZ)
+# tier=$TIER cores=$CORES mem_mb=$MEM_MB gpu=$GPU_DETECT
+# Do not edit: rewrite by re-running kyroos-hw-tune.
+decoration {
+    rounding = $ROUND
+    blur {
+        enabled = $BLUR
+        size = $BLUR_SIZE
+        passes = $BLUR_PASSES
+        new_optimizations = true
+        xray = true
+    }
+    shadow {
+        enabled = $SHADOW
+        range = $SHADOW_RANGE
+        render_power = 3
+    }
+}
+animations {
+    enabled = $ANIM
+}
+general {
+    gaps_in = 4
+    gaps_out = 8
+}
+misc {
+    vfr = true
+}
+EOF
+
+# ----------------------------------------------------------- turbo policy
+# Apply the state that matches the current AC/battery situation immediately,
+# instead of waiting for the first udev power_supply event.
+AC_ONLINE="unknown"
+for ps in /sys/class/power_supply/*/online; do
+    [[ -r "$ps" ]] || continue
+    AC_ONLINE="$(cat "$ps" 2>/dev/null || echo unknown)"
+    break
+done
+if [[ "$AC_ONLINE" == "1" ]]; then
+    /usr/local/bin/kyroos-power-profile ac >/dev/null 2>&1 || true
+elif [[ "$AC_ONLINE" == "0" ]]; then
+    /usr/local/bin/kyroos-power-profile battery >/dev/null 2>&1 || true
+fi
+
+# ------------------------------------------------------ Intel thermal daemon
+# thermald is Intel-only. Starting it on an AMD APU produces a failed unit and
+# no benefit, so start it only where it can work. It is not enabled at build
+# time for the same reason.
+if [[ "$CPU_VENDOR" == "intel" ]]; then
+    systemctl start thermald.service >/dev/null 2>&1 || true
+else
+    systemctl stop thermald.service >/dev/null 2>&1 || true
+fi
+
+# ------------------------------------------------------------------ report
+printf '%s\n' "$TIER" >"$CONF_DIR/hw-tier"
+printf '%s\n' "$TIER" >"$STATE_DIR/hw-tier"
+
+{
+    printf 'HW_TIER=%s\n' "$TIER"
+    printf 'HW_CORES=%s\n' "$CORES"
+    printf 'HW_MEM_MB=%s\n' "$MEM_MB"
+    printf 'HW_GPU=%s\n' "$GPU_DETECT"
+    printf 'HW_HAS_DGPU=%s\n' "$HAS_DGPU"
+    printf 'HW_CPU_VENDOR=%s\n' "$CPU_VENDOR"
+    printf 'HW_ZRAM_ALGO=%s\n' "$ZRAM_ALGO"
+    printf 'HW_ZRAM_MB=%s\n' "$ZRAM_MB"
+    printf 'HW_BLUR=%s\n' "$BLUR"
+    printf 'HW_SHADOW=%s\n' "$SHADOW"
+    printf 'HW_ANIM=%s\n' "$ANIM"
+    printf 'HW_AC_ONLINE=%s\n' "$AC_ONLINE"
+} >"$STATE_DIR/hw.env"
+
+log "wrote $STATE_DIR/hw.env (tier=$TIER zram=$ZRAM_ALGO blur=$BLUR)"
+exit 0

@@ -1,0 +1,10 @@
+[Unit]
+Description=KyroOS power policy for %i
+After=power-profiles-daemon.service
+ConditionPathExists=/sys/class/power_supply
+
+[Service]
+Type=oneshot
+RemainAfterExit=no
+# %i is "ac" or "battery"
+ExecStart=/usr/local/bin/kyroos-power-profile %i

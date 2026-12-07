@@ -1,0 +1,4 @@
+# Belt and braces: the live user gets sudo even if it is not yet a member of
+# wheel at the moment sudo first runs (systemd-sysusers applies memberships at
+# boot, which is after greetd starts on some orderings).
+live ALL=(ALL:ALL) NOPASSWD: ALL

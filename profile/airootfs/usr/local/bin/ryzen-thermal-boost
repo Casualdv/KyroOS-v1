@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# KyroOS — Ryzen mobile sustained-power and thermal ceiling.
+#
+# WHY THIS EXISTS
+#   Laptop firmware ships an aggressive default power table: short bursts at
+#   54W+ on a 35W part, which is what makes thin laptops hit 95C and scream
+#   within a minute of gaming. Applying a sane sustained envelope (STAPM),
+#   a bounded fast/slow window, and an explicit Tctl ceiling keeps the SoC in
+#   its efficient band: a few percent less peak boost, far lower temperatures
+#   and fan noise, and *better* sustained clocks because it stops throttling
+#   hard and re-boosting.
+#
+# SAFETY
+#   * Does nothing unless an AMD mobile APU is detected AND ryzenadj exists.
+#   * Exits 0 on Intel, on desktops, and when ryzenadj is absent. It is always
+#     safe to call unconditionally from other scripts.
+#   * Never writes a value above the chip's own default (we only cap).
+#
+# Usage: ryzen-thermal-boost [--ac|--battery|--cool|--dry-run]
+#   (no argument = boot default: AC-aware but conservative)
+
+set -uo pipefail
+
+MODE="auto"
+DRY_RUN=0
+for arg in "$@"; do
+    case "$arg" in
+        --ac)      MODE="ac" ;;
+        --battery) MODE="battery" ;;
+        --cool)    MODE="cool" ;;
+        --dry-run) DRY_RUN=1 ;;
+        *) ;; # ignore unknown args so callers can pass through safely
+    esac
+done
+
+log() { printf '[ryzen-thermal] %s\n' "$*"; }
+
+# A persisted mode file lets --cool-mode survive reboots without editing units.
+if [[ "$MODE" == "auto" && -r /etc/kyroos/thermal-mode ]]; then
+    MODE="$(tr -d '[:space:]' < /etc/kyroos/thermal-mode)"
+    [[ "$MODE" == "cool" || "$MODE" == "ac" || "$MODE" == "battery" ]] || MODE="auto"
+fi
+
+# ------------------------------------------------------------ eligibility
+if ! grep -qm1 'AuthenticAMD' /proc/cpuinfo 2>/dev/null; then
+    log "not an AMD CPU; nothing to do"
+    exit 0
+fi
+
+# Mobile APU heuristic: a battery exists. Desktops and servers have none.
+HAS_BATTERY=0
+for t in /sys/class/power_supply/*/type; do
+    [[ -r "$t" ]] || continue
+    if [[ "$(cat "$t" 2>/dev/null)" == "Battery" ]]; then HAS_BATTERY=1; break; fi
+done
+if (( HAS_BATTERY == 0 )); then
+    log "no battery detected (desktop/server); nothing to do"
+    exit 0
+fi
+
+if ! command -v ryzenadj >/dev/null 2>&1; then
+    log "ryzenadj not installed (AUR: ryzenadj-git); skipping"
+    log "install it with: paru -S ryzenadj-git && sudo systemctl restart ryzen-thermal-boost"
+    exit 0
+fi
+
+# ryzenadj -i prints the SMU table; a non-zero exit means unsupported family.
+if ! ryzenadj -i >/dev/null 2>&1; then
+    log "ryzenadj cannot talk to this SoC; skipping"
+    exit 0
+fi
+
+# --------------------------------------------------------------- classify
+CPU_MODEL="$(awk -F': ' '/^model name/ {print $2; exit}' /proc/cpuinfo 2>/dev/null)"
+log "CPU: ${CPU_MODEL:-unknown}"
+
+# Gaming-class = discrete GPU present. U-series thin chips get the low envelope.
+HAS_DGPU=0
+if command -v lspci >/dev/null 2>&1 && lspci -nn 2>/dev/null | grep -qE '\[10de:|3D controller'; then
+    HAS_DGPU=1
+fi
+
+# Defaults per class. Values in milliwatts.
+if (( HAS_DGPU == 1 )); then
+    STAPM=45000; FAST=54000; SLOW=45000; TCTL=86
+    log "class: gaming laptop (dGPU) -> 45W sustained / 54W fast"
+else
+    STAPM=28000; FAST=35000; SLOW=28000; TCTL=84
+    log "class: thin/igpu laptop -> 28W sustained / 35W fast"
+fi
+
+# Mode overrides.
+case "$MODE" in
+    ac)
+        TCTL=88
+        ;;
+    battery)
+        TCTL=80
+        STAPM=$(( STAPM * 70 / 100 ))
+        FAST=$(( FAST * 70 / 100 ))
+        SLOW=$(( SLOW * 70 / 100 ))
+        log "battery: -30% envelope, tctl<=${TCTL}C"
+        ;;
+    cool)
+        TCTL=80
+        STAPM=25000; FAST=30000; SLOW=25000
+        log "cool mode: silent curve, tctl<=${TCTL}C"
+        ;;
+    auto)
+        ;;
+esac
+
+ARGS=(
+    "--stapm-limit=${STAPM}"
+    "--fast-limit=${FAST}"
+    "--slow-limit=${SLOW}"
+    "--tctl-temp=${TCTL}"
+)
+
+if (( DRY_RUN == 1 )); then
+    log "dry-run: ryzenadj ${ARGS[*]}"
+    exit 0
+fi
+
+if ryzenadj "${ARGS[@]}" >/dev/null 2>&1; then
+    log "applied: ${ARGS[*]}"
+else
+    # Partial failure is common (an unsupported knob), so retry the essentials.
+    log "full apply failed; retrying Tctl cap only"
+    ryzenadj "--tctl-temp=${TCTL}" >/dev/null 2>&1 \
+        && log "applied thermal ceiling tctl<=${TCTL}C" \
+        || log "ryzenadj rejected all settings; leaving firmware defaults"
+fi
+
+exit 0

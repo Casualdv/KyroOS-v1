@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=Steam
+Comment=Application for managing and playing games on Steam
+# THE POINT OF THIS OVERRIDE:
+#   Steam's embedded Chromium (CEF) starts a GPU process of its own, which on a
+#   hybrid laptop wakes the dGPU and reserves ~350MB of VRAM/RAM even while the
+#   client sits in the tray. Disabling CEF's GPU costs nothing visible (the
+#   Steam client UI is trivial) and is the difference between the dGPU staying
+#   in D3cold at idle and the fans coming on while you read a store page.
+Exec=steam -cef-disable-gpu %U
+Icon=steam
+Terminal=false
+Type=Application
+Categories=Network;FileTransfer;Game;
+MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;
+PrefersNonDefaultGPU=false

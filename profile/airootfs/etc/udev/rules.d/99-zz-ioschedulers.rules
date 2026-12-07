@@ -1,0 +1,16 @@
+# KyroOS — I/O scheduler selection
+#
+# NVMe: 'none' (no scheduler) is correct. The device has a deep native queue
+# and an in-kernel scheduler only adds locking + latency.
+ACTION=="add|change", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{queue/scheduler}="none"
+
+# SATA/USB SSDs: mq-deadline gives bounded latency without BFQ's CPU cost.
+ACTION=="add|change", KERNEL=="sd[a-z]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
+
+# Spinning disks (rare, but a 2012 laptop HDD is exactly the low-end target):
+# BFQ keeps the desktop responsive while a game streams assets.
+ACTION=="add|change", KERNEL=="sd[a-z]*", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
+
+# Do not let the kernel flush the write cache on every fsync for SSDs; the
+# device has its own power-loss protection or is disposable (live session).
+ACTION=="add|change", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{queue/wbt_lat_usec}="0"

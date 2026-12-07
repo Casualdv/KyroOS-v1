@@ -1,0 +1,11 @@
+// KyroOS live session polkit policy.
+//
+// On an ephemeral live ISO, asking for an admin password to mount a USB stick
+// or start NetworkManager settings is friction with no security benefit: the
+// live user already has NOPASSWD sudo. This mirrors that decision into polkit
+// so GUI actions behave the same as the terminal.
+polkit.addRule(function (action, subject) {
+    if (subject.user === "live" || subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+    }
+});

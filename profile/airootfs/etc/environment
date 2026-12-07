@@ -1,0 +1,24 @@
+# KyroOS — global session environment (read by pam_env on login)
+#
+# These are *not* shell exports: pam_env applies them to the greetd session, so
+# Steam, Proton and every game inherit them without a wrapper script.
+
+# NVIDIA GL shader cache. 10 GiB on disk, never cleaned automatically, because
+# recompiling shaders is the #1 cause of "stutters for the first 20 minutes".
+__GL_SHADER_DISK_CACHE=1
+__GL_SHADER_DISK_CACHE_SIZE=10737418240
+__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1
+
+# Mesa's equivalent for RADV/ANV. 10G is aggressive but it is a cache, and the
+# games that benefit most (DX12 via vkd3d) generate the most shaders.
+MESA_SHADER_CACHE_MAX_SIZE=10G
+
+# Proton on Wayland, and ntsync instead of futex/winesync hacks. ntsync is
+# implemented by linux-cachyos; if the kernel lacks it, Proton falls back
+# silently rather than failing.
+PROTON_ENABLE_WAYLAND=1
+PROTON_USE_NTSYNC=1
+
+# Force RADV for Vulkan on AMD. Without this, an ICD loader can pick the wrong
+# driver on hybrid Intel+AMD machines.
+AMD_VULKAN_ICD=RADV
