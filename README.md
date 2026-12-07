@@ -13,12 +13,15 @@ well on a **4 GB / 4-thread** machine.
 - Installer: `archinstall` via the `install-kyroos` launcher
 - Desktop: Hyprland + Waybar + foot + fuzzel + mako, no X11, no Electron shell
 
-> **Status: authored, package-audited and syntax-checked — not yet booted.**
-> The machine this was written on is Windows 11 with WSL disabled and no
-> container runtime, so `mkarchiso` and QEMU could not be executed here. Every
-> claim that *could* be checked without an Arch host is in
-> [What was actually verified](#what-was-actually-verified). The exact commands
-> to close the remaining gap are in [Building](#building).
+> **Status: built successfully in GitHub Actions on 2026-12-07 — not yet booted.**
+> `kyroos-2026.12-x86_64.iso` (3.8 GiB), SHA-256
+> `a9ffe095fc98b30371880e91e902aca360c888c8b317dbe57e99f0c503cf4ada`,
+> artifact from
+> [run 47902838935](https://github.com/Casualdv/KyroOS-v1/actions/runs/47902838935).
+> The machine this was authored on is Windows 11 with WSL disabled, so the build
+> runs in CI; booting, idle-RAM numbers, RTD3 and thermals still need real
+> hardware or QEMU. See
+> [What was actually verified](#what-was-actually-verified).
 
 ---
 
@@ -153,6 +156,7 @@ Verified here, against live upstream data downloaded on **2026-12-07**:
 |---|---|
 | Repository layout | `x86_64_v3/{cachyos-v3,cachyos-core-v3,cachyos-extra-v3}` and `x86_64/cachyos` all exist and serve `.db` files |
 | Package manifest | **167 / 167** names present in the real `cachyos-*` / `core` / `extra` / `multilib` databases (extracted and matched exactly, not assumed) |
+| CI ISO build | **completed** on 2026-12-07: `kyroos-2026.12-x86_64.iso`, 3.8 GiB, SHA-256 `a9ffe095…cf4ada` (artifact uploaded by run 47902838935) |
 | Deliberately invalid names in the brief | 4 found and substituted — see below |
 | `scx-scheds` integration | ships `etc/default/scx` and `usr/lib/systemd/system/scx.service`; `/etc/default/scx` is the correct interface |
 | systemd unit names | `lactd.service`, `greetd.service`, `scx.service` confirmed in their packages |
@@ -164,10 +168,10 @@ Verified here, against live upstream data downloaded on **2026-12-07**:
 | Shell syntax | every shell script and `profiledef.sh` passes `bash -n` |
 | Line endings | every file is LF-only |
 
-**Not verified (cannot be, on this host):** `mkarchiso` completing, the ISO
-booting, idle-RAM numbers, ZRAM retune behaviour, RTD3 reaching `D3cold`,
-frametimes, and any visual judgement. Treat **< 380 MB idle RAM** as a design
-target with a measurable definition:
+**Not verified (cannot be, on this host):** the ISO booting, idle-RAM numbers,
+ZRAM retune behaviour, RTD3 reaching `D3cold`, frametimes, and any visual
+judgement. Treat **< 380 MB idle RAM** as a design target with a measurable
+definition:
 
 ```bash
 free -m | awk '/^Mem:/ {print $3 " MB used"}'
@@ -260,6 +264,27 @@ hardware this ISO is meant to run on. The repository list enforces v3.
 | `proton-cachyos` | `proton-cachyos-slr` | upstream split into `-native`/`-slr`; `-slr` is the Steam Linux Runtime build Steam can launch |
 | `proton-ge-custom-bin` | — | not present in any configured repo |
 | `irqbalance` | *(omitted)* | `scx_lavd` owns placement; running both fights over affinity |
+
+### 12. `Architecture = x86_64 x86_64_v3`, not `auto`
+The first CI run proved this the hard way: stock pacman with `auto` detects
+`x86_64` and rejects every `x86_64_v3` package. Because the v3 repositories sit
+above `extra`, pacman does not fall through to the compatible `x86_64` copy in
+`extra`; it fails the name outright. 112 of 167 packages "did not exist" for
+that reason alone. Listing both architectures makes the repository order work
+on any Arch build host, not only CachyOS's patched pacman.
+
+### 13. One UEFI bootmode, not two
+Current `mkarchiso` refuses to build `uefi.systemd-boot` and `uefi.grub` into the
+same image — both claim the same EFI boot path. The profile keeps
+`uefi.systemd-boot` (with `bios.syslinux` for legacy firmware) and the unused
+GRUB tree was deleted rather than left as dead config.
+
+### 14. The sync origin is the primary mirror
+On the first successful pacstrap attempt, `cdn77` advertised `glibc`, `gcc` and
+`lib32-gcc-libs` versions it served as 404, and NJU was one package behind on
+`hyprutils`. `mirror.cachyos.org` held all four files, so it is now first in
+each CachyOS repository, with the other two kept as fallbacks. A mirror that is
+fast but incomplete is worse than one that is complete.
 
 ---
 
