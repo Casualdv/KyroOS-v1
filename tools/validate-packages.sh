@@ -41,6 +41,7 @@ if [[ -n "$KEYRING" && -d "$KEYRING" ]]; then
 fi
 
 mkdir -p "$CACHE"
+: >"$CACHE/errors.log"
 
 printf ':: syncing repository databases into %s\n' "$CACHE"
 if ! pacman "${PAC_ARGS[@]}" -Sy >/dev/null 2>"$CACHE/sync.err"; then
@@ -67,6 +68,10 @@ while IFS= read -r raw; do
     else
         missing=$((missing + 1))
         failures+=("$pkg")
+        # Keep the resolver's own words: "invalid or corrupted package",
+        # "target not found", "wrong architecture" all need different fixes.
+        printf '%s: %s\n' "$pkg" "$(tr '\n' ' ' <"$CACHE/last.err" 2>/dev/null)" \
+            >>"$CACHE/errors.log"
     fi
 done <"$MANIFEST"
 
@@ -80,6 +85,16 @@ printf '\033[1;31mERR\033[0m  %s of %s packages could not be resolved:\n' "$miss
 for p in "${failures[@]}"; do
     printf '       - %s\n' "$p"
 done
+if [[ -s "$CACHE/errors.log" ]]; then
+    echo
+    echo "Resolver errors:"
+    sort -u "$CACHE/errors.log" | sed 's/^/   /' | head -20
+fi
+if [[ -s "$CACHE/sync.err" ]]; then
+    echo
+    echo "Database sync errors:"
+    sed 's/^/   /' "$CACHE/sync.err" | head -20
+fi
 cat <<'EOT'
 
 How to fix:

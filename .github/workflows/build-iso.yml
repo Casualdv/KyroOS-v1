@@ -54,7 +54,9 @@ jobs:
           OMARCHY_REF: ${{ github.event.inputs.omarchy_ref }}
         run: |
           # Reproducible timestamps: derive from the commit, not from the clock.
-          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE" || true
+          cd "$GITHUB_WORKSPACE"
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct 2>/dev/null || date +%s)" >> "$GITHUB_ENV"
           chmod +x build.sh test-qemu.sh tools/*.sh
           chmod +x profile/airootfs/root/customize_airootfs.sh profile/airootfs/usr/local/bin/*
           ./build.sh
