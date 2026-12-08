@@ -37,8 +37,7 @@ chmod +x build.sh test-qemu.sh tools/*.sh
 
 sudo ./build.sh
 ./test-qemu.sh                       # interactive UEFI/KVM boot
-./test-qemu.sh --headless --timeout 300   # asserts graphical + greetd
-less ./logs/qemu-boot.log
+./test-qemu.sh --headless --timeout 300   # asserts graphical + greetdless ./logs/qemu-boot.log
 ```
 
 `build.sh` performs:

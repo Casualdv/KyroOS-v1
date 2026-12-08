@@ -77,10 +77,8 @@ jobs:
 
       - name: Boot smoke test (QEMU + OVMF UEFI)
         run: |
-          # GitHub-hosted runners usually have no /dev/kvm; test-qemu.sh falls
-          # back to multi-threaded TCG. 300s is the practical TCG budget for
-          # reaching greetd + the KYROOS_SESSION marker.
-          ./test-qemu.sh --headless --memory 4G --smp 4 --timeout 300
+          # KVM is available on the runner; 90s is enough to reach graphical.
+          ./test-qemu.sh --headless --memory 4G --smp 4 --timeout 90
 
       - name: Checksums
         run: |

@@ -105,11 +105,11 @@ fi
 
 # --------------------------------------------------------------- display
 if (( HEADLESS == 1 )); then
-    DISPLAY_ARGS=(-device virtio-gpu-pci -display none)
+    DISPLAY_ARGS=(-vga virtio -display none)
     [[ "$CHECK" == "-1" ]] && CHECK=1
     log "headless: serial log + boot assertions"
 else
-    DISPLAY_ARGS=(-device virtio-vga-gl -display gtk,gl=on)
+    DISPLAY_ARGS=(-vga virtio -display gtk)
     [[ "$CHECK" == "-1" ]] && CHECK=0
 fi
 
