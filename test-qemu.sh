@@ -105,11 +105,13 @@ fi
 
 # --------------------------------------------------------------- display
 if (( HEADLESS == 1 )); then
-    DISPLAY_ARGS=(-vga virtio -display none)
+    # -vga std is in every qemu-system-x86 build. The boot assertion only needs
+    # serial output; virtio-gpu is an optional device package on Arch.
+    DISPLAY_ARGS=(-vga std -display none)
     [[ "$CHECK" == "-1" ]] && CHECK=1
     log "headless: serial log + boot assertions"
 else
-    DISPLAY_ARGS=(-vga virtio -display gtk)
+    DISPLAY_ARGS=(-vga std -display gtk)
     [[ "$CHECK" == "-1" ]] && CHECK=0
 fi
 
