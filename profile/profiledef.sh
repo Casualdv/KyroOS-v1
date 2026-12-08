@@ -11,11 +11,11 @@
 ########################################################################
 
 iso_name="kyroos"
-iso_label="KYROOS_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
-iso_publisher="KyroOS <https://github.com/kyroos>"
-iso_application="KyroOS Live / Install Medium (x86-64-v3)"
-# YYYY.MM, per the release naming scheme: kyroos-2026.12-x86_64.iso
-iso_version="$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y.%m)"
+iso_label="KYROOS_130"
+iso_publisher="KyroOS <https://github.com/Casualdv/KyroOS-v1>"
+iso_application="KyroOS V1.3.0 Live / Install Medium (x86-64-v3)"
+# VX.Y.Z release naming, matching os-release VERSION_ID.
+iso_version="1.3.0"
 
 install_dir="kyroos"
 arch="x86_64"
@@ -86,6 +86,8 @@ file_permissions=(
   ["/usr/local/bin/kyroos-browser"]="0:0:755"
   ["/usr/local/bin/kyroos-btop"]="0:0:755"
   ["/usr/local/bin/kyroos-clipboard"]="0:0:755"
+  ["/usr/local/bin/kyroos-doctor"]="0:0:755"
+  ["/usr/local/bin/kyroos-archinstall"]="0:0:755"
   ["/usr/local/bin/kyroos-cpu-status"]="0:0:755"
   ["/usr/local/bin/kyroos-dock"]="0:0:755"
   ["/usr/local/bin/kyroos-fullscreen-watch"]="0:0:755"

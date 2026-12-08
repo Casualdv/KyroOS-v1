@@ -7,10 +7,6 @@ name: build-iso
 on:
   workflow_dispatch:
     inputs:
-      omarchy_ref:
-        description: "Omarchy git ref to vendor"
-        required: false
-        default: "v4.6.0"
       retention_days:
         description: "Artifact retention (days)"
         required: false
@@ -36,7 +32,8 @@ jobs:
           pacman-key --populate archlinux
           pacman -Syu --noconfirm --needed \
             archiso arch-install-scripts squashfs-tools libisoburn \
-            dosfstools mtools syslinux git curl rsync openssl gnupg base-devel sudo which python
+            dosfstools mtools syslinux git curl rsync openssl gnupg base-devel sudo which python \
+            qemu-system-x86 edk2-ovmf
 
       - name: Import CachyOS signing key (isolated keyring is built by build.sh)
         run: |
@@ -69,8 +66,6 @@ jobs:
           echo "syntax ok"
 
       - name: Build ISO
-        env:
-          OMARCHY_REF: ${{ github.event.inputs.omarchy_ref }}
         run: |
           # Reproducible timestamps: derive from the commit, not from the clock.
           git config --global --add safe.directory "$GITHUB_WORKSPACE" || true
@@ -79,6 +74,13 @@ jobs:
           chmod +x build.sh test-qemu.sh tools/*.sh
           chmod +x profile/airootfs/root/customize_airootfs.sh profile/airootfs/usr/local/bin/*
           ./build.sh
+
+      - name: Boot smoke test (QEMU + OVMF UEFI)
+        run: |
+          # GitHub-hosted runners usually have no /dev/kvm; test-qemu.sh falls
+          # back to multi-threaded TCG. 300s is the practical TCG budget for
+          # reaching greetd + the KYROOS_SESSION marker.
+          ./test-qemu.sh --headless --memory 4G --smp 4 --timeout 300
 
       - name: Checksums
         run: |
@@ -91,6 +93,7 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload ISO artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: kyroos-iso
@@ -98,8 +101,9 @@ jobs:
             out/*.iso
             out/*.sha256
             out/SHA256SUMS
+            logs/qemu-boot.log
           retention-days: ${{ github.event.inputs.retention_days }}
-          if-no-files-found: error
+          if-no-files-found: warn
 
       - name: Upload build logs on failure
         if: failure()

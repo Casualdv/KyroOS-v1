@@ -122,6 +122,15 @@ fi
 # ------------------------------------------------------------- execute
 SESSION_LOG="${STATE_DIR}/session.log"
 log "GPU mode=$GPU_MODE card=${AQ_DRM_DEVICES:-auto}"
+# A serial-visible marker for test-qemu.sh. The compositor's own log goes to
+# session.log, which is not on the kernel console. sudo -n is used only for
+# this one diagnostic write: the live user has NOPASSWD, and on an installed
+# system without it the marker is simply skipped.
+sudo -n sh -c 'printf "KYROOS_SESSION: exec Hyprland\n" > /dev/kmsg' 2>/dev/null || true
+logger -t kyroos-session "exec Hyprland -c $HYPR_CONF" 2>/dev/null || true
+# Best-effort liveness marker after 3s; used by diagnostics, never required.
+( sleep 3; pgrep -x Hyprland >/dev/null 2>&1 && \
+  sudo -n sh -c 'printf "KYROOS_HYPRLAND_ALIVE\n" > /dev/kmsg' 2>/dev/null ) &
 if command -v Hyprland >/dev/null 2>&1; then
     log "starting Hyprland -c $HYPR_CONF"
     exec Hyprland -c "$HYPR_CONF" >>"$SESSION_LOG" 2>&1

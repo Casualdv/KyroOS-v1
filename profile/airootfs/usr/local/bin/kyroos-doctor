@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# KyroOS — plain-language health and performance diagnostic.
+#
+# Run after first boot (or from the live session):
+#   kyroos-doctor
+#   kyroos-doctor --strict    exit nonzero if a critical check fails
+set -uo pipefail
+
+STRICT=0
+[[ "${1:-}" == "--strict" ]] && STRICT=1
+
+if [[ -t 1 ]]; then
+    B=$'\033[1m'; G=$'\033[1;32m'; Y=$'\033[1;33m'; R=$'\033[1;31m'; N=$'\033[0m'
+else
+    B=''; G=''; Y=''; R=''; N=''
+fi
+
+ok()   { printf '  %s ok %s %s\n' "$G" "$N" "$*"; }
+warn() { printf '  %s !! %s %s\n' "$Y" "$N" "$*"; FAIL=$((FAIL + 1)); }
+bad()  { printf '  %sERR %s %s\n' "$R" "$N" "$*"; FAIL=$((FAIL + 1)); }
+head() { printf '\n%s%s%s\n' "$B" "$*" "$N"; }
+
+FAIL=0
+printf '\n%sKyroOS %s health report%s\n' "$B" "$(sed -n 's/^VERSION="\(.*\)"/\1/p' /etc/os-release 2>/dev/null || echo V1.3.0)" "$N"
+printf 'Host: %s\n' "$(hostname 2>/dev/null || echo unknown)"
+
+# ---------------------------------------------------------------- kernel/CPU
+head "Kernel & scheduler"
+printf '  kernel      : %s\n' "$(uname -r)"
+printf '  cpu         : %s\n' "$(awk -F': ' '/^model name/ {print $2; exit}' /proc/cpuinfo)"
+printf '  governor    : %s\n' "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo n/a)"
+if [[ -r /sys/kernel/sched_ext/root/ops ]]; then
+    ok "sched_ext active: $(cat /sys/kernel/sched_ext/root/ops)"
+elif systemctl is-active --quiet scx.service 2>/dev/null; then
+    ok "scx.service running"
+else
+    warn "sched_ext/scx is not active"
+fi
+
+# -------------------------------------------------------------------- memory
+head "Memory & tier"
+read -r mem_total mem_used mem_free _ < <(free -m | awk '/^Mem:/ {print $2, $3, $4}')
+printf '  RAM         : %s MB total / %s MB used / %s MB free\n' "${mem_total:-?}" "${mem_used:-?}" "${mem_free:-?}"
+[[ -r /run/kyroos/hw.env ]] && { . /run/kyroos/hw.env; ok "tier=${HW_TIER:-?} cores=${HW_CORES:-?} zram=${HW_ZRAM_ALGO:-?}"; } \
+    || warn "/run/kyroos/hw.env missing (hw-tune did not run)"
+if command -v zramctl >/dev/null 2>&1 && zramctl 2>/dev/null | grep -q zram; then
+    ok "zram: $(zramctl --output NAME,ALGORITHM,DISKSIZE,DATA,COMPR 2>/dev/null | sed -n '2p')"
+else
+    warn "no active zram device"
+fi
+
+# ---------------------------------------------------------------------- GPU
+head "Graphics"
+printf '  mode        : %s\n' "$(cat /etc/kyroos/gpu-mode 2>/dev/null || echo hybrid)"
+if command -v lspci >/dev/null 2>&1; then
+    lspci -nn 2>/dev/null | grep -E 'VGA compatible|3D controller' | sed 's/^/  gpu         : /'
+fi
+if compgen -G '/usr/share/vulkan/icd.d/*.json' >/dev/null; then
+    ok "Vulkan ICDs: $(cd /usr/share/vulkan/icd.d && ls *.json 2>/dev/null | tr '\n' ' ')"
+else
+    warn "no Vulkan ICDs"
+fi
+nv_present=0
+for dev in /sys/bus/pci/devices/*; do
+    [[ -r "$dev/vendor" ]] || continue
+    [[ "$(cat "$dev/vendor" 2>/dev/null)" == "0x10de" ]] || continue
+    nv_present=1
+    state="$(cat "$dev/power/runtime_status" 2>/dev/null || echo unknown)"
+    if [[ "$state" == "suspended" ]]; then
+        ok "NVIDIA D3cold: suspended (0 W idle)"
+    else
+        info="$(nvidia-smi --query-gpu=temperature.gpu,power.draw --format=csv,noheader,nounits 2>/dev/null | head -1)"
+        warn "NVIDIA runtime=$state ${info:+($info)}"
+    fi
+    break
+done
+(( nv_present == 0 )) && printf '  NVIDIA      : none (iGPU-only machine)\n'
+
+# -------------------------------------------------------------------- audio
+head "Audio, network & Bluetooth"
+if pgrep -x pipewire >/dev/null 2>&1; then
+    ok "PipeWire running; WirePlumber: $(pgrep -x wireplumber >/dev/null && echo yes || echo no)"
+else
+    warn "PipeWire is not running"
+fi
+printf '  default sink: %s\n' "$(wpctl status 2>/dev/null | awk '/Sinks:/{f=1;next} f&&/\*/{sub(/^[^ ]+ +/,"");print;exit}')"
+printf '  network     : %s\n' "$(nmcli -t -f STATE g 2>/dev/null || echo unknown)"
+printf '  wifi        : %s\n' "$(nmcli -t -f ACTIVE,SSID dev wifi 2>/dev/null | awk -F: '$1=="yes"{print $2;exit}')"
+printf '  bluetooth   : %s\n' "$(bluetoothctl show 2>/dev/null | awk -F': ' '/Powered/{print $2;exit}')"
+
+# ------------------------------------------------------------------ security
+head "Boot, filesystem & recovery"
+if command -v mokutil >/dev/null 2>&1; then
+    printf '  secure boot : %s\n' "$(mokutil --sb-state 2>/dev/null || echo unknown)"
+else
+    printf '  secure boot : mokutil not installed\n'
+fi
+printf '  root fs     : %s\n' "$(findmnt -no FSTYPE / 2>/dev/null || echo unknown)"
+if command -v snapper >/dev/null 2>&1 && snapper list-configs >/dev/null 2>&1; then
+    ok "snapper configs: $(snapper list-configs 2>/dev/null | awk 'NR>2{printf "%s ",$1}')"
+else
+    warn "Snapper is not configured (expected on the live ISO or non-Btrfs)"
+fi
+if [[ -f /boot/limine.conf ]]; then
+    ok "Limine config present ($(grep -c '^/' /boot/limine.conf 2>/dev/null || echo '?') entries)"
+else
+    warn "no /boot/limine.conf (live ISO or non-Limine install)"
+fi
+
+# ------------------------------------------------------------------- units
+head "System units"
+failed="$(systemctl --failed --no-legend --no-pager 2>/dev/null | wc -l)"
+if (( failed == 0 )); then
+    ok "no failed systemd units"
+else
+    warn "$failed failed unit(s):"
+    systemctl --failed --no-legend --no-pager 2>/dev/null | sed 's/^/      /'
+fi
+
+echo
+if (( FAIL == 0 )); then
+    printf '%sAll checks passed.%s\n\n' "$G" "$N"
+else
+    printf '%s%d check(s) need attention.%s\n\n' "$Y" "$FAIL" "$N"
+fi
+if (( STRICT == 1 && FAIL > 0 )); then
+    exit 1
+fi
+exit 0

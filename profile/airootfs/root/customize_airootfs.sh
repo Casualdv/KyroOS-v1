@@ -60,6 +60,7 @@ enable_unit bluetooth.service
 enable_unit ananicy-cpp.service
 enable_unit scx.service
 enable_unit power-profiles-daemon.service
+enable_unit switcheroo-control.service
 # thermald is Intel-only; enabling it on AMD produces a failed unit every boot.
 # kyroos-hw-tune starts it only when the CPU vendor is Intel.
 enable_unit lactd.service

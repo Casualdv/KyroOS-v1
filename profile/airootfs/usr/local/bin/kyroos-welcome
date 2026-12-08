@@ -33,6 +33,7 @@ label { color: #e2e8f0; }
 .subtitle { font-size: 14px; color: #7dd3fc; }
 .card { background: #12141a; border: 1px solid #1e222d; border-radius: 10px; padding: 14px; }
 .warn { background: #1a1510; border: 1px solid #7a5a1e; border-radius: 10px; padding: 12px; color: #f2d17a; }
+.danger { background: #1f0d0d; border: 1px solid #b91c1c; border-radius: 10px; padding: 12px; color: #fecaca; font-weight: 700; }
 .gpu { background: #0d1418; border: 1px solid #1e3a47; border-radius: 10px; padding: 12px; color: #bae6fd; }
 button { background: #12141a; color: #e2e8f0; border: 1px solid #1e222d; border-radius: 8px; padding: 7px 12px; }
 button:hover { background: #1e222d; }
@@ -170,12 +171,12 @@ class Welcome(Gtk.Application):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         box.set_border_width(28)
 
-        title = Gtk.Label(label="Welcome to KyroOS")
+        title = Gtk.Label(label="Welcome to KyroOS V1.3.0")
         title.get_style_context().add_class("title")
         title.set_halign(Gtk.Align.START)
         box.pack_start(title, False, False, 0)
 
-        sub = Gtk.Label(label="A pitch-black, low-latency Hyprland desktop built on CachyOS x86-64-v3.")
+        sub = Gtk.Label(label="A pitch-black, low-latency Hyprland desktop built on CachyOS x86-64-v3. Nothing touches your internal SSD until you run Install KyroOS.")
         sub.set_line_wrap(True)
         sub.get_style_context().add_class("dim")
         sub.set_halign(Gtk.Align.START)
@@ -225,6 +226,15 @@ class Welcome(Gtk.Application):
             "Switch to Dedicated GPU Mode anytime in KyroOS Settings (Win + I).")
         gpu.get_style_context().add_class("gpu")
         box.pack_start(gpu, False, False, 0)
+
+        sb = Gtk.Label()
+        sb.set_line_wrap(True)
+        sb.set_xalign(0)
+        sb.set_text("Guardrails: Secure Boot must be disabled in firmware to boot this ISO. "
+                    "Express Install erases the entire selected disk; same-disk dual-boot needs "
+                    "Custom Partitioning.")
+        sb.get_style_context().add_class("dim")
+        box.pack_start(sb, False, False, 0)
 
         page = Gtk.Box()
         page.add(box)
@@ -424,29 +434,29 @@ class Welcome(Gtk.Application):
         body.set_text(
             "Express uses Btrfs (noatime, compress=zstd:1, ssd, discard=async), "
             "linux-cachyos, scx_lavd, Snapper and Limine with bootable snapshots. "
-            "It asks only for the target disk, username, password and timezone, and "
-            "adds a Limine entry for Windows if os-prober finds it.\n\n"
-            "Custom opens the full archinstall TUI if you want manual control.")
+            "It asks only for the target disk, username, password and timezone.\n\n"
+            "Custom opens archinstall for manual partitioning and same-disk dual-boot.")
         body.set_xalign(0)
         outer.pack_start(body, False, False, 0)
 
         warn = Gtk.Label()
         warn.set_line_wrap(True)
-        warn.set_text("Installing erases the selected disk. Unplug backup drives first. "
-                      "The live session is not affected until you confirm inside the installer.")
-        warn.get_style_context().add_class("warn")
+        warn.set_text("⚠️ WARNING: Express permanently erases ALL data and operating systems "
+                      "on the selected drive. For dual-booting alongside Windows on the same "
+                      "disk, cancel and choose Custom Partitioning.")
+        warn.get_style_context().add_class("danger")
         outer.pack_start(warn, False, False, 0)
 
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        express = Gtk.Button(label="Express Gaming Install")
+        express = Gtk.Button(label="Erase Entire Disk & Install (Express)")
         express.get_style_context().add_class("suggested-action")
         express.connect("clicked", lambda *_: run_detached(
             ["kitty", "--class", "org.kyroos.Install", "-T", "KyroOS express install",
              "-e", "sudo", "kyroos-install-express"]))
-        custom = Gtk.Button(label="Custom Advanced Install")
+        custom = Gtk.Button(label="Custom Partitioning (Advanced)")
         custom.connect("clicked", lambda *_: run_detached(
-            ["kitty", "--class", "org.kyroos.Install", "-T", "archinstall",
-             "-e", "sudo", "archinstall"]))
+            ["kitty", "--class", "org.kyroos.Install", "-T", "KyroOS custom install",
+             "-e", "sudo", "kyroos-archinstall"]))
         box.pack_start(express, True, True, 0)
         box.pack_start(custom, True, True, 0)
         outer.pack_start(box, False, False, 0)

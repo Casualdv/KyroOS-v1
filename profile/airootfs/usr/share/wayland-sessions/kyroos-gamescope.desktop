@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=KyroOS Gamescope
+Comment=Console-style Gamescope + Steam session (HDR/VRR where supported)
+Exec=gamescope-session-plus
+Type=Application
+DesktopNames=gamescope

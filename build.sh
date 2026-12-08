@@ -14,9 +14,8 @@
 #      copies airootfs BEFORE pacstrap, so the trust store is already in place
 #      when pacman first verifies a CachyOS package. Without this you get
 #      "signature from unknown trust" on the first cachyos-v3 package.
-#   4. Vendors Omarchy's desktop configuration (pinned tag) with a safe merge
-#      policy and an offline fallback.
-#   5. Resolves every package in packages.x86_64 against the real repos.
+#   4. Resolves every package in packages.x86_64 against the real repos.
+#   5. Compiles the GTK helpers and checks shell syntax.
 #   6. Cleans ./work and ./out and runs mkarchiso.
 # =============================================================================
 
@@ -38,8 +37,6 @@ restore_manifest() {
 }
 trap restore_manifest EXIT
 
-OMARCHY_REPO="${OMARCHY_REPO:-https://github.com/omacom/omarchy.git}"
-OMARCHY_REF="${OMARCHY_REF:-v4.6.0}"
 CACHYOS_KEY="${CACHYOS_KEY:-F3B607488DB35A47}"
 
 # Reproducible builds: honour SOURCE_DATE_EPOCH if the caller set it.
@@ -185,19 +182,6 @@ setup_keyring() {
     ok "keyring seeded into profile/airootfs/etc/pacman.d/gnupg (stripped after pacstrap)"
 }
 
-# --------------------------------------------------------- Omarchy vendor
-vendor_omarchy() {
-    log "vendoring Omarchy desktop configuration (ref $OMARCHY_REF)"
-    if [[ -x "$ROOT/tools/vendor-omarchy.sh" ]]; then
-        "$ROOT/tools/vendor-omarchy.sh" \
-            --repo "$OMARCHY_REPO" --ref "$OMARCHY_REF" \
-            --dest "$PROFILE/airootfs/etc/skel" --cache "$CACHE/omarchy" \
-            || warn "Omarchy vendoring failed; keeping the built-in fallback configs"
-    else
-        warn "tools/vendor-omarchy.sh missing; keeping the built-in fallback configs"
-    fi
-}
-
 # ------------------------------------------------------- browser fallback
 # The brief asks for librewolf-bin, which is AUR-only. CachyOS publishes the
 # prebuilt 'librewolf'. If that ever disappears, swap in firefox before the
@@ -307,7 +291,6 @@ main() {
     setup_keyring
     resolve_browser
     sync_live_home
-    vendor_omarchy
     check_python
     preflight_packages
     clean_previous

@@ -1,56 +1,61 @@
-# KyroOS
+# KyroOS V1.3.0
 
-A reproducible `archiso` distribution for a pitch-black, low-latency Hyprland
-gaming desktop on **CachyOS x86-64-v3** binaries. Tuned for an AMD Ryzen 5
-7535HS + NVIDIA RTX 3050 hybrid laptop, and able to step down to a 4 GB
-four-thread machine.
+A reproducible, `archiso`-built **CachyOS x86-64-v3 gaming desktop** for
+hybrid-GPU laptops and 4–8 GB low-end machines. It boots into a pitch-black
+minimalist Hyprland session, detects the hardware tier, keeps the idle footprint
+small, and provides a compact native control surface over a fully transparent
+Arch system.
 
 - OS id / hostname / unit prefix / install dir: `kyroos`
-- ISO: `kyroos-YYYY.MM-x86_64.iso`
+- Version: **V1.3.0** (`VERSION_ID=1.3.0`), release scheme `VX.Y.Z`
+- ISO: `kyroos-1.3.0-x86_64.iso`
 - Live user: `live` / `live`, passwordless sudo
 - Desktop: Hyprland + Waybar + kitty/foot + fuzzel + mako + nwg-dock
-- Installer: `install-kyroos` → Express Btrfs/Limine/Snapper or archinstall TUI
+- Installer: Express whole-disk appliance, or Custom archinstall for manual or
+  same-disk dual-boot layouts
 
-> **Status: built successfully in GitHub Actions on 2026-12-08 — not yet booted.**
-> `kyroos-2026.12-x86_64.iso`, 3.8 GiB, SHA-256
-> `bd62a31b305ada7cc23d93ab5d497c6c75799e6d2a41fef883c0eda760359692`,
-> artifact from
-> [run 48128727897](https://github.com/Casualdv/KyroOS-v1/actions/runs/48128727897).
-> The image was downloaded locally and checked: ISO9660 PVD, El Torito, hybrid
-> MBR, `EFI/BOOT/BOOTX64.EFI`, `isolinux.bin`, `airootfs.sfs`, kernel and
-> initramfs are present. Booting, the GTK apps' runtime behaviour, the express
-> installer and Limine snapshots still need bare-metal validation.
+> **Scope.** KyroOS is not an immutable appliance and not a GUI that hides Arch.
+> `pacman`, `paru`, `/etc` and `.conf` files remain visible and editable. It is
+> built for Linux-curious gamers and low-end laptop owners, not for a first-ever
+> computer user who never wants a terminal.
+>
+> **Guardrails, stated everywhere they matter:** Secure Boot must be disabled;
+> Express Install erases the entire selected disk; same-disk dual-boot requires
+> manual partitioning in Custom.
 
 ---
 
-## Build, test, inspect
+## Build, boot-test, inspect
 
 On an Arch host, Arch container, or the shipped GitHub Action:
 
 ```bash
 sudo pacman -S --needed archiso arch-install-scripts squashfs-tools libisoburn \
-    dosfstools mtools edk2-ovmf qemu-full git curl rsync openssl gnupg python
+    dosfstools mtools edk2-ovmf qemu-system-x86 git curl rsync openssl gnupg \
+    base-devel sudo which python
 chmod +x build.sh test-qemu.sh tools/*.sh
+
 sudo ./build.sh
-./test-qemu.sh
+./test-qemu.sh                       # interactive UEFI/KVM boot
+./test-qemu.sh --headless --timeout 300   # asserts graphical + greetd
 less ./logs/qemu-boot.log
 ```
 
-`build.sh` does, in order:
+`build.sh` performs:
 
 1. host checks (archiso/pacman/mkarchiso/xorriso/syslinux/dosfstools/openssl);
-2. an **isolated** Arch + CachyOS keyring, seeded into the profile. The private
-   master key stays until pacstrap finishes because `archlinux-keyring` and
-   `cachyos-keyring` locally sign keys in their install scripts; it is removed
-   in `customize_airootfs.sh` before the squashfs is built;
-3. Omarchy asset vendoring with offline fallbacks;
-4. a librewolf → firefox fallback if the prebuilt browser ever disappears;
-5. a syntax gate (`bash -n` + `python -m py_compile`) and a full `pacman -Sp`
-   resolution of every package;
+2. an isolated Arch + CachyOS keyring, seeded into the profile. The private
+   master key stays until pacstrap finishes (keyring install scripts must sign),
+   then `customize_airootfs.sh` strips it before the squashfs is built;
+3. a librewolf → firefox fallback if the prebuilt browser disappears;
+4. `/etc/skel` → `/home/live` sync and the installer package-list copy;
+5. `bash -n` + `python -m py_compile` gates, then a full `pacman -Sp` resolution
+   of every package;
 6. `mkarchiso -v -w ./work -o ./out ./profile`.
 
-GitHub Actions: **Actions → build-iso → Run workflow**. The artifact is
-`out/*.iso` + `out/SHA256SUMS`.
+GitHub Actions: **Actions → build-iso → Run workflow**. The workflow builds the
+ISO, runs `./test-qemu.sh --headless --timeout 300`, and uploads the ISO,
+`SHA256SUMS` and `logs/qemu-boot.log`.
 
 ---
 
@@ -58,218 +63,215 @@ GitHub Actions: **Actions → build-iso → Run workflow**. The artifact is
 
 ```
 kyroos/
-├── build.sh                 host checks, keyring, fallbacks, syntax, mkarchiso
-├── test-qemu.sh             UEFI + KVM boot test with serial capture
-├── tools/
-│   ├── validate-packages.sh pre-flight resolver
-│   ├── vendor-omarchy.sh    pinned Omarchy asset import
-│   └── fetch-artifact.ps1   parallel GitHub-artifact downloader (Windows)
+├── build.sh                 host checks, keyring, syntax, pre-flight, mkarchiso
+├── test-qemu.sh             UEFI/OVMF boot + assertions (graphical/greetd/marker)
+├── tools/validate-packages.sh
+├── tools/fetch-artifact.ps1 parallel GitHub-artifact downloader (Windows)
 └── profile/
-    ├── profiledef.sh        identity, bootmodes, cmdline, 35 file modes
-    ├── packages.x86_64      179 packages
+    ├── profiledef.sh        identity, bootmodes, cmdline, 37 file modes
+    ├── packages.x86_64      183 packages
     ├── pacman.conf          cachyos-v3 → core-v3 → extra-v3 → cachyos → Arch
-    ├── efiboot/ syslinux/   systemd-boot + BIOS syslinux entries
+    ├── efiboot/             normal + Safe Graphics systemd-boot entries
+    ├── syslinux/            BIOS normal + Safe Graphics entries
     └── airootfs/
         ├── etc/             sysctl/udev/modprobe, greetd, skel, GTK, PipeWire
         ├── home/live/       pre-populated live home (1000:1000)
         ├── usr/local/bin/   kyroos-* helpers + GTK apps
-        ├── usr/share/       wallpaper + package list for the installer
+        ├── usr/share/       wallpaper, emblem, package list, Gamescope session
         └── root/customize_airootfs.sh
 ```
 
 ---
 
-## Bare-metal boot and session fixes
+## Boot safety and session fixes
 
-These exist because of an actual first USB boot that showed only a wallpaper:
-
-- **kitty and foot are both installed.** `Super+Q` and `Super+Return` both open
-  a terminal, so a missing terminal package cannot leave the session unusable.
-- **The live home is shipped populated**, not only `/etc/skel`. Both
-  `profile/airootfs/etc/skel` and `profile/airootfs/home/live` contain the
-  desktop config; `build.sh` re-syncs them. Ownership is `1000:1000`.
-- **`start-hyprland-smart`** copies `/etc/skel/.config` into `$HOME/.config`
-  when missing, deletes any stale autogenerated `hyprland.lua`, and executes
-  `Hyprland -c "$HOME/.config/hypr/hyprland.conf"` explicitly.
-- **Boot entries carry `copytoram=n modprobe.blacklist=uas`**. The live root is
-  not copied into RAM, and USB Attached SCSI cannot panic the storage stack.
-  Keep the USB inserted while running.
-- **`ryzen-thermal-boost.service`** is `Type=oneshot`,
-  `RemainAfterExit=no`, `TimeoutStartSec=5s`, and has no ordering against
-  greetd.
-- **greetd** auto-logs `live` into the graphical session on `vt = 1`; installed
-  systems use `tuigreet` so a broken compositor is a three-second recovery.
+- **kitty and foot** are both installed. `Super+Q` and `Super+Return` both open
+  a terminal; a missing terminal package cannot leave the session unusable.
+- The live home is shipped populated (not only `/etc/skel`) with ownership
+  `1000:1000`; `build.sh` re-syncs it, and `customize_airootfs.sh` re-applies
+  ownership recursively.
+- `start-hyprland-smart` copies `/etc/skel/.config` into `$HOME/.config` when
+  missing, deletes a stale autogenerated `hyprland.lua`, and executes
+  `Hyprland -c "$HOME/.config/hypr/hyprland.conf"`.
+- Every default entry carries `copytoram=n modprobe.blacklist=uas`. The live
+  root stays on the USB; USB Attached SCSI cannot panic the storage stack. Keep
+  the USB inserted.
+- A clearly labelled **KyroOS Live (Safe Graphics / nomodeset)** entry exists in
+  both systemd-boot and syslinux, with `nvidia,nvidia_drm,nouveau` blacklisted.
+- `ryzen-thermal-boost.service` is `Type=oneshot`, `RemainAfterExit=no`,
+  `TimeoutStartSec=5s`, with no ordering against greetd.
+- greetd auto-logs `live` into `start-hyprland-smart` on `vt = 1`; installed
+  systems use `tuigreet`.
+- The boot test asserts `Reached target Graphical Interface`, a greetd start,
+  and a `KYROOS_SESSION` marker written to `/dev/kmsg` by the session launcher.
 
 ---
 
 ## Hardware tiers (`kyroos-hw-tune`)
 
-Runs once per boot, writes `/run/kyroos/hw.env` and a Hyprland snippet:
+Runs once per boot and writes `/run/kyroos/hw.env`:
 
-| Tier | Condition | ZRAM | Desktop effects |
+| Tier | Condition | ZRAM | Compositor at desktop |
 |---|---|---|---|
 | `low` | RAM ≤ 8192 MB **or** threads ≤ 4 | lz4, 1.5× RAM | blur/shadows/animations off |
 | `balanced` | RAM > 8192 MB and 6–8 threads | lz4 | animations on, light blur |
-| `performance` | RAM ≥ 16384 MB **and** threads ≥ 8 | zstd if unused, ≤ 16 GB | full polish |
+| `performance` | RAM ≥ 16384 MB **and** threads ≥ 8 | zstd when unused, ≤ 16 GB | full polish |
 
-`misc { vfr = true; vrr = 1 }` and `general:allow_tearing` are always on;
-fullscreen windows get `immediate`, `noblur` and `noshadow` rules. GameMode
-strips compositor effects through `gamemode-hypr-hook` and re-applies the
-tier profile on exit.
-
-The GPU telemetry scripts read PCI `power/runtime_status` **before** touching
-`nvidia-smi`. A suspended dGPU is reported as `GPU 0W`; the query is skipped so
-polling cannot wake it and destroy D3cold.
+Fullscreen windows receive `immediate`, `noblur` and `noshadow` rules. GameMode
+strips compositor effects during play and restores the tier profile on exit.
+GPU telemetry reads PCI `power/runtime_status` before `nvidia-smi`; a suspended
+dGPU is reported as 0 W without being woken.
 
 ---
 
-## Visual system
+## Desktop, identity, and gaming UX
 
-- Wallpaper: `/usr/share/backgrounds/kyroos-mountains.png`, 2560×1440 pitch-black
-  ridge silhouette with silver-mist rim light and faint stars.
-- Palette: `#08090c` base, `#12141a` surface, `#1e222d` border, `#e2e8f0` text,
-  `#7dd3fc` ice-blue accent.
-- Applied to Hyprland, Waybar, Fuzzel, Mako, Foot, Kitty, nwg-dock, the GTK
-  apps, Adwaita-dark + Papirus-Dark, and Limine.
-- Waybar: KyroOS menu, workspaces, window title, clock; CPU temp/usage, GPU
-  temp/wattage, RAM, GPU-mode pill, night light, clipboard, audio, network,
-  Bluetooth, battery, Settings and Power.
-- Dock: `nwg-dock-hyprland -d`, pinned App Drawer (fuzzel), LibreWolf, kitty,
-  Thunar, Settings, Gaming Setup, Monitor, Install KyroOS.
-- `Super` alone toggles fuzzel and reveals the bar/dock; `kyroos-fullscreen-watch`
-  hides the bar while any window is fullscreen.
+- **Wallpaper:** `/usr/share/backgrounds/kyroos-mountains.png`, 2560×1440
+  pitch-black ridge silhouette, silver-mist rim, faint stars.
+- **Palette:** `#050507` / `#08090c` base, `#12141a` surface, `#1e222d` border,
+  `#e2e8f0` text, `#7dd3fc` ice-blue accent, applied across Hyprland, Waybar,
+  Fuzzel, Mako, kitty, foot, nwg-dock, GTK and Limine.
+- **Original emblem:** `/usr/share/kyroos/kyroos-emblem.txt`, used by fastfetch.
+- **Waybar:** KyroOS menu, workspaces/window, clock; CPU temp/usage, GPU
+  temp/wattage, RAM, GPU-mode pill, night light, clipboard, audio, Wi-Fi,
+  Bluetooth, battery, Settings, Power.
+- **Dock:** `nwg-dock-hyprland -d`, pinned fuzzel/App Drawer, LibreWolf, kitty,
+  Thunar, Settings, Gaming Setup, Monitor, Install KyroOS. `Super` alone toggles
+  fuzzel and reveals the bar/dock.
+- **Wi-Fi immediately:** `nm-applet` starts with Hyprland and the Waybar network
+  module opens `nm-connection-editor`.
+- **Gamescope session:** `/usr/share/wayland-sessions/kyroos-gamescope.desktop`
+  runs `gamescope-session-plus`; it appears in tuigreet once
+  `gamescope-session-git` is installed. `umu-launcher` is included for
+  Proton/Steam runtimes.
+- **MangoHud:** top-left FPS, avg/1%/0.1% lows, frame-time graph, CPU/GPU temp,
+  GPU power, RAM/VRAM. `Shift_R+F12`; `Alt+R` forwards the right-shift shortcut.
+- **PipeWire:** 48 kHz, quantum 128–1024, no EasyEffects daemon.
 
 | Input | Action |
 |---|---|
-| `Super` | app drawer + dock/bar |
+| `Super` | App Drawer + dock/bar |
 | `Super+Return`, `Super+Q` | terminal (kitty) |
 | `Super+B` / `E` / `I` | LibreWolf / Thunar / Settings |
 | `Super+C` / `F` / `V` | close / fullscreen / float |
 | `Super+1…9`, `Super+Shift+1…9` | workspace / move window |
 | `Print` | area screenshot to clipboard |
 | `Super+Shift+V` | clipboard history |
-| `Alt+R` | MangoHud overlay |
+| `Alt+R` / `Shift_R+F12` | MangoHud |
 | `Super+Escape` | power menu |
-
-MangoHud: `/etc/skel/.config/MangoHud/MangoHud.conf`, top-left FPS, avg/1%/0.1%
-lows, frame-time graph, CPU/GPU temp, GPU power, RAM/VRAM. `Shift_R+F12` toggles
-it natively; `Alt+R` forwards the same shortcut with `wtype`.
-
-PipeWire: `/etc/pipewire/pipewire.conf.d/99-zz-kyroos-audio.conf` — 48 kHz,
-quantum 128–1024. No EasyEffects daemon at idle.
 
 ---
 
 ## First-boot wizard (`kyroos-welcome`)
 
-Native Python + GTK3, exits completely when closed. Starts once from Hyprland
-(`--autostart` + a flag file), and can be reopened from the dock/desktop.
+Native Python + GTK3; exits completely when closed. Starts once via
+`--autostart` + a flag file; reopen from the dock/desktop.
 
-1. **Welcome / network / hardware** — CPU, GPU(s), RAM tier, kernel; live
-   connectivity check with a **Connect to Wi-Fi** button; explicit Hybrid-GPU
-   notice.
-2. **Controls** — categorized cheat sheet with **Try It** buttons that drive
-   Hyprland/fuzzel/settings directly.
-3. **Optional gaming & controllers** — Steam, Lutris, Heroic, Prism, ProtonUp-Qt,
+1. **System & honest notices** — CPU, GPU(s), RAM tier, kernel, live
+   connectivity, Connect-to-Wi-Fi, Hybrid GPU notice, “nothing touches your
+   internal SSD until Install KyroOS”, Secure Boot/dual-boot guardrails.
+2. **15 essential keys** — categorized cheat sheet with Try It buttons.
+3. **Optional gaming/peripherals** — Steam, Lutris, Heroic, Prism, ProtonUp-Qt,
    Vesktop, GPU Screen Recorder; controller udev/xpadneo/Piper behind an
-   explicit idle-RAM warning. **Skip** installs nothing.
-4. **Install** — Express Gaming Install or Custom archinstall.
+   explicit idle-RAM warning. Skip installs nothing.
+4. **Install** — Express or Custom, with the erase warning repeated.
 
-## Settings Center (`kyroos-settings`, `Super+I`)
+## Searchable Settings (`kyroos-settings`, `Super+I`)
 
-Native GTK3, live search across every row and category:
+Single GTK3 window, live search across 7 categories:
 
-1. **Graphics** — Hybrid / Dedicated / Integrated GPU mode, VRAM and D3cold
-   telemetry (without waking a sleeping GPU).
-2. **Performance** — power profile, turbo, `scx_lavd`/`scx_bpfland`, 80/86/90 °C
-   Ryzen ceiling.
-3. **Display** — per-monitor mode/refresh/scale/VRR from `hyprctl monitors -j`,
-   night-light slider.
-4. **Audio/Network/Bluetooth** — pavucontrol, nm-connection-editor, blueman,
-   radio switches.
-5. **Desktop** — blur/shadows/animations, dock auto-hide, wallpaper picker,
-   searchable keybind table.
-6. **Snapshots** — `snapper` list, create, Limine sync, restore; the Limine
-   entries remain bootable if the desktop will not start.
-7. **Updates** — fast update, mirror ranking, native kernel, Ryzen undervolt,
-   system verification.
+1. **Graphics & GPU mode** — Hybrid / Dedicated / Integrated, VRAM + D3cold
+   telemetry without waking a sleeping GPU.
+2. **Performance & thermals** — power profile, boost, scx_lavd/scx_bpfland,
+   80/86/90 °C Ryzen ceiling.
+3. **Display & refresh** — `hyprctl monitors -j`, mode/Hz/scale/VRR, night light.
+4. **Audio, network, Bluetooth** — pavucontrol, nm-connection-editor, blueman,
+   Wi-Fi/Bluetooth switches.
+5. **Desktop, dock, keybinds** — blur/shadows/animations, dock auto-hide,
+   wallpaper picker, searchable keybind table.
+6. **Snapshots & recovery** — Snapper list/create, Limine sync, restore.
+7. **Updates** — fast update, mirror ranking, native kernel, undervolt, doctor.
 
 ---
 
-## Installer and Limine snapshots
+## Installer safety
 
-`install-kyroos` offers Express or Custom. `kyroos-install-express`:
+`install-kyroos` presents two explicit paths:
 
-- refuses non-UEFI and mounted disks;
-- requires `ERASE`, and requires `ERASE-WINDOWS` if NTFS/Windows exists on the
-  target disk;
-- GPT: 4 GiB ESP + Btrfs root; subvolumes `@`, `@home`, `@snapshots` with
-  `noatime,compress=zstd:1,ssd,discard=async`;
-- copies the live keyring and pacman.conf, syncs the target DBs, and installs
-  the same 179-package desktop minus the live-only archiso plumbing;
-- adds the target-only `limine-mkinitcpio-hook`, `limine-snapper-sync`,
-  `snap-pac`, `cachyos-snapper-support`;
-- configures `btrfs-overlayfs` in initramfs, Limine, `limine-entry-tool`,
-  Snapper with timeline snapshots + `ALLOW_USERS`, and the pitch-black Limine
-  palette;
-- runs `os-prober`; if Windows is on another disk it opens `limine-scan` so its
-  UEFI entry can be selected.
+1. **Erase Entire Disk & Install KyroOS (Express Appliance Mode)** — red banner:
+   *“This will permanently erase ALL data and operating systems on the selected
+   drive. For dual-booting alongside Windows on the same disk, cancel and choose
+   Custom Partitioning.”* It prompts for the disk (model + size shown), username,
+   password and timezone; writes GPT with a 4 GiB ESP + Btrfs `@`, `@home`,
+   `@snapshots`; installs `linux-cachyos`, `scx_lavd`, Snapper and Limine with
+   bootable snapshots; detects Windows on separate disks through `os-prober` and
+   offers its UEFI entry via `limine-scan`.
+2. **Custom Partitioning (Advanced / Same-Disk Dual-Boot)** — `kyroos-archinstall`
+   opens archinstall with the live CachyOS x86-64-v3 repositories/keyring and a
+   reference configuration (`/root/kyroos-archinstall-reference.json`) for
+   Limine, Snapper, `linux-cachyos` and the desktop package set. **It never
+   shrinks Windows automatically.** The user does that manually in archinstall.
 
-**Same-disk dual-boot is intentionally not automated.** Express wipes the whole
-selected disk; use Custom archinstall to shrink Windows first. The warning is
-part of the script, not a footnote.
+Same-disk dual-boot is deliberately not automated. A wipe is obvious; a bad
+resize is not.
+
+---
+
+## Diagnostics (`kyroos-doctor`)
+
+```bash
+kyroos-doctor
+kyroos-doctor --strict   # nonzero on failed checks
+```
+
+Reports kernel + sched_ext/scx, RAM/ZRAM/tier, GPU mode + Vulkan ICDs + NVIDIA
+runtime state (without waking a suspended GPU), PipeWire/WirePlumber, Wi-Fi,
+Bluetooth, Secure Boot (`mokutil`), root filesystem, Snapper configs, Limine
+config and failed systemd units.
 
 ---
 
 ## Packages and substitutions
 
-**179 packages**, all resolved against the live `cachyos-v3`,
+**183 packages**, all resolved against the live `cachyos-v3`,
 `cachyos-core-v3`, `cachyos-extra-v3`, `cachyos`, `core`, `extra` and
-`multilib` databases. `tools/validate-packages.sh` re-checks before every
-build.
+`multilib` databases.
 
-| Brief | Shipped | Why |
+| Requested | Shipped | Why |
 |---|---|---|
 | `nvidia-open-dkms` | `linux-cachyos-nvidia-open` | DKMS cannot build at ISO time; CachyOS ships the prebuilt module |
-| `paru-bin` | `paru` | `paru-bin` is not in the binary repos |
+| `paru-bin` | `paru` | prebuilt `paru` is in the binary repo |
 | `cachyos-ananicy-rules-git` | `cachyos-ananicy-rules` | `-git` is AUR-only |
-| `proton-cachyos` | `proton-cachyos-slr` | Steam Linux Runtime is the launchable build |
+| `proton-cachyos` | `proton-cachyos-slr` | Steam Linux Runtime is launchable |
 | `libva-mesa-driver` | `libva` + drivers | merged into Mesa |
-| `librewolf-bin` | `librewolf` | prebuilt in CachyOS; `build.sh` falls back to `firefox` if absent |
+| `librewolf-bin` | `librewolf` | prebuilt in CachyOS; build-time fallback to `firefox` |
 | `ryzenadj` | — | AUR-only; installed by `post-install-native --undervolt` |
-| `calamares` | `archinstall` | CachyOS Calamares is wired to its own ISO layout |
+| `calamares` | `archinstall` | CachyOS Calamares is tied to its own ISO layout |
+| `gamescope-session` | `gamescope-session-git` | binary repo package provides `gamescope-session-plus` |
 
-The Limine/Snapper integration packages are installed **only into the target**.
-Shipping `limine-mkinitcpio-hook` in the live root would put its
-`/usr/local/bin/mkinitcpio` wrapper ahead of the real one while mkarchiso builds
-the ISO initramfs.
+The Limine/Snapper integration packages are installed **into the target only**
+(`limine-mkinitcpio-hook`, `limine-snapper-sync`, `snap-pac`,
+`cachyos-snapper-support`). Shipping the mkinitcpio-hook in the live root would
+put its `mkinitcpio` wrapper ahead of the real one while mkarchiso builds the
+ISO initramfs.
 
 ---
 
-## What was verified
+## What is verified
 
 | Check | Result |
 |---|---|
-| Manifest | **179 / 179** names present in real repo databases |
-| Duplicate names | none |
-| Shell syntax | every bash script and `profiledef.sh` passes `bash -n` |
-| Python syntax | `kyroos-welcome`, `kyroos-settings`, `kyroos-fullscreen-watch`, `install-kyroos` pass `python -m py_compile` |
+| Manifest | **183 / 183** names present in real repo databases |
+| Shell syntax | every bash script + `profiledef.sh` pass `bash -n` |
+| Python syntax | welcome/settings/fullscreen-watch/install-kyroos pass `py_compile` |
 | Line endings | LF only |
-| File modes | 35 `file_permissions` targets present; scripts 0755; home 1000:1000 |
-| v2 ISO build | GitHub Actions produced `kyroos-2026.12-x86_64.iso` (3.8 GiB), SHA-256 `bd62a31b…359692`; downloaded and verified locally |
-| v2 image structure | ISO9660 PVD, El Torito, hybrid MBR, `EFI/BOOT/BOOTX64.EFI`, `isolinux.bin`, `airootfs.sfs`, kernel and 80 MB initramfs all present |
+| File modes | all `file_permissions` targets present; scripts 0755 |
+| ISO structure (previous build) | ISO9660 PVD, El Torito, hybrid MBR, EFI `BOOTX64.EFI`, `isolinux.bin`, `airootfs.sfs`, kernel + initramfs |
+| CI boot test | new in V1.3.0: headless QEMU/OVMF asserts graphical target + greetd + session marker |
 
-**Not verified here (needs hardware/QEMU):** booting the v2 ISO; GTK window
-behaviour (GTK is not available on this Windows host); dock/bar auto-hide;
-Waybar modules; Hyprland keybinds; PipeWire quantum; D3cold under real NVIDIA
-runtime PM; the express installer actually partitioning a disk; Limine +
-Snapper restore; <380 MB idle RAM; thermals and frametimes.
-
-The v1 log also exposed two build defects that are fixed in v2: keyring
-post-install scripts failing without the local secret key, and an unused
-`archiso_pxe_nbd` hook requiring missing `nbd-client`. The initramfs hook list
-is now `base udev microcode modconf memdisk archiso archiso_loop_mnt block
-filesystems keyboard`.
+**Not yet verified:** V1.3.0 booting on bare metal; GTK runtime; Waybar/dock
+behaviour; PipeWire quantum; express partitioning; Limine snapshot restore;
+NVIDIA D3cold on the reference laptop; <380 MB idle RAM; game frametimes.
 
 ---
 
@@ -278,11 +280,9 @@ filesystems keyboard`.
 ```bash
 sudo ./build.sh
 ./test-qemu.sh
+./test-qemu.sh --headless --timeout 300
 ```
 
-QEMU uses UEFI (OVMF code + writable vars), KVM, 6 GB RAM and `virtio-vga-gl`;
-the serial console is captured at `./logs/qemu-boot.log`. Use
-`./test-qemu.sh --memory 16G --smp 8` to exercise the performance tier.
-
-On Windows, the built ISO can be written with Rufus (DD mode) or Ventoy; do not
-use ISO-image mode for an archiso image.
+The CI job runs the headless variant. On Windows the built ISO is written to USB
+with Rufus **DD mode** or Ventoy; ISO-image mode is not appropriate for an
+archiso image. Secure Boot must be disabled.

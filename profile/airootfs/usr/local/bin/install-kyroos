@@ -19,6 +19,7 @@ window { background: #08090c; color: #e2e8f0; }
 .dim { color: #8a8f9c; }
 .card { background: #12141a; border: 1px solid #1e222d; border-radius: 12px; padding: 18px; }
 .warn { background: #1a1510; border: 1px solid #7a5a1e; border-radius: 10px; padding: 12px; color: #f2d17a; }
+.danger { background: #1f0d0d; border: 1px solid #b91c1c; border-radius: 10px; padding: 12px; color: #fecaca; font-weight: 700; }
 button { background: #12141a; color: #e2e8f0; border: 1px solid #1e222d; border-radius: 10px; padding: 14px; }
 button:hover { background: #1e222d; }
 button.suggested-action { background: #7dd3fc; color: #08090c; font-weight: 700; }
@@ -36,7 +37,7 @@ class Installer(Gtk.Application):
             Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
         win = Gtk.ApplicationWindow(application=self, title="Install KyroOS")
-        win.set_default_size(720, 520)
+        win.set_default_size(760, 620)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         box.set_border_width(28)
 
@@ -49,25 +50,26 @@ class Installer(Gtk.Application):
         sub.set_line_wrap(True)
         sub.set_xalign(0)
         sub.set_text(
-            "Express uses Btrfs (noatime, compress=zstd:1, ssd, discard=async), "
+            "Express installs Btrfs (noatime, compress=zstd:1, ssd, discard=async), "
             "linux-cachyos, scx_lavd, Snapper and Limine with bootable snapshots. "
-            "It asks for the disk, username, password and timezone, and adds a "
-            "Windows entry when os-prober finds one.")
+            "It asks only for the disk, username, password and timezone.")
         sub.get_style_context().add_class("dim")
         box.pack_start(sub, False, False, 0)
 
         warn = Gtk.Label()
         warn.set_line_wrap(True)
-        warn.set_text("This erases the selected disk. The live session is untouched until "
-                      "you type ERASE inside the installer terminal.")
-        warn.get_style_context().add_class("warn")
+        warn.set_xalign(0)
+        warn.set_text("⚠️ WARNING: This will permanently erase ALL data and operating systems "
+                      "on the selected drive. For dual-booting alongside Windows on the same "
+                      "disk, cancel and choose Custom Partitioning.")
+        warn.get_style_context().add_class("danger")
         box.pack_start(warn, False, False, 0)
 
         express = Gtk.Button()
         eb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        et = Gtk.Label(label="Express Gaming Install  (recommended)")
+        et = Gtk.Label(label="Erase Entire Disk & Install KyroOS  (Express Appliance Mode)")
         et.set_xalign(0)
-        es = Gtk.Label(label="Btrfs · Limine · snapshots · Windows dual-boot detection")
+        es = Gtk.Label(label="Btrfs · Limine · snapshots · one disk, no dual-boot")
         es.set_xalign(0)
         es.get_style_context().add_class("dim")
         eb.pack_start(et, False, False, 0)
@@ -80,23 +82,24 @@ class Installer(Gtk.Application):
 
         custom = Gtk.Button()
         cb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        ct = Gtk.Label(label="Custom Advanced Install")
+        ct = Gtk.Label(label="Custom Partitioning  (Advanced / Same-Disk Dual-Boot)")
         ct.set_xalign(0)
-        cs = Gtk.Label(label="Full archinstall TUI — manual partitions and packages")
+        cs = Gtk.Label(label="archinstall with KyroOS repos and package preseed; you partition manually")
         cs.set_xalign(0)
         cs.get_style_context().add_class("dim")
         cb.pack_start(ct, False, False, 0)
         cb.pack_start(cs, False, False, 0)
         custom.add(cb)
-        custom.connect("clicked", lambda *_: self.launch(["sudo", "archinstall"],
-                                                           "archinstall"))
+        custom.connect("clicked", lambda *_: self.launch(["sudo", "kyroos-archinstall"],
+                                                           "KyroOS custom install"))
         box.pack_start(custom, False, False, 0)
 
         note = Gtk.Label()
         note.set_line_wrap(True)
         note.set_xalign(0)
-        note.set_text("No installer will start without an explicit confirmation. "
-                      "The live ISO runs entirely in RAM; removing the USB returns you to Windows.")
+        note.set_text("Secure Boot must be disabled. No installer starts without an explicit "
+                      "confirmation inside its terminal. The live session is untouched; remove "
+                      "the USB and reboot to return to Windows.")
         note.get_style_context().add_class("dim")
         box.pack_end(note, False, False, 0)
 

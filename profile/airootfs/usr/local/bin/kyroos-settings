@@ -718,6 +718,9 @@ class Settings(Gtk.Application):
         self.add_button(box, page, "Verify System", "sched_ext, ntsync, D3cold, ZRAM, Vulkan ICDs.",
                         "verify health check", lambda: self.terminal(
                             ["post-install-native", "--verify"], "KyroOS verify"))
+        self.add_button(box, page, "Run KyroOS Doctor", "One-shot plain-language health report.",
+                        "doctor diagnostic health", lambda: self.terminal(
+                            ["kyroos-doctor"], "KyroOS doctor"))
 
 
 def main():

@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# KyroOS — Custom Partitioning entry point.
+#
+# This is deliberately a thin, honest wrapper around archinstall. It does not
+# shrink Windows for you. It does ensure the live environment already carries
+# the KyroOS/CachyOS pacman configuration and keyring, and it leaves a package
+# reference on disk so the custom install can match the KyroOS desktop.
+set -uo pipefail
+
+[[ ${EUID:-1000} -eq 0 ]] || exec sudo -- "$0" "$@"
+
+cat <<'EOT'
+──────────────────────────────────────────────────────────────────────
+ KyroOS Custom Partitioning (archinstall)
+──────────────────────────────────────────────────────────────────────
+ This path is for manual layouts and same-disk dual-boot.
+
+  * Secure Boot must be disabled.
+  * Disk configuration → Manual partitioning. Shrink Windows HERE, before
+    creating the KyroOS partitions. Do not let any tool auto-wipe the disk.
+  * Filesystem: Btrfs.
+    Subvolumes: @ (/)  @home (/home)  @snapshots (/.snapshots)
+    Mount options: noatime,compress=zstd:1,ssd,discard=async
+  * Bootloader: Limine.
+  * Enable Snapper if the installer offers it.
+  * The live /etc/pacman.conf already points at CachyOS x86-64-v3 and the
+    CachyOS keyring is loaded, so linux-cachyos and the desktop packages are
+    available directly from the repositories.
+
+ A package reference is available at:
+   /usr/share/kyroos/packages.x86_64
+ A bootloader/desktop reference is at:
+   /root/kyroos-archinstall-reference.json
+──────────────────────────────────────────────────────────────────────
+EOT
+
+cat >/root/kyroos-archinstall-reference.json <<'JSON'
+{
+  "version": "4.5",
+  "bootloader_config": {
+    "bootloader": "Limine",
+    "removable": false,
+    "uki": false
+  },
+  "kernels": ["linux-cachyos"],
+  "snapshot": { "type": "Snapper" },
+  "subvolumes": ["@", "@home", "@snapshots"],
+  "packages": [
+    "cachyos-keyring",
+    "cachyos-mirrorlist",
+    "linux-cachyos",
+    "linux-cachyos-headers",
+    "linux-cachyos-nvidia-open",
+    "nvidia-utils",
+    "nvidia-prime",
+    "limine",
+    "limine-mkinitcpio-hook",
+    "limine-snapper-sync",
+    "snapper",
+    "snap-pac",
+    "cachyos-snapper-support",
+    "hyprland",
+    "waybar",
+    "kitty",
+    "foot",
+    "fuzzel",
+    "mako",
+    "python",
+    "python-gobject",
+    "gtk3",
+    "networkmanager",
+    "pipewire",
+    "wireplumber",
+    "greetd",
+    "greetd-tuigreet"
+  ],
+  "custom_commands": [
+    "systemctl enable NetworkManager greetd",
+    "systemctl enable snapper-timeline.timer snapper-cleanup.timer"
+  ]
+}
+JSON
+
+echo
+echo "If archinstall asks for an additional repository, enable [multilib]."
+echo "After the install completes, boot the target and run:"
+echo "  sudo kyroos-doctor"
+echo
+
+exec archinstall "$@"

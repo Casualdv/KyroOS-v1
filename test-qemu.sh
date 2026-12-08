@@ -1,21 +1,20 @@
 #!/usr/bin/env bash
 # =============================================================================
-# KyroOS — QEMU boot test
+# KyroOS — QEMU/OVMF boot test
 #
-#   ./test-qemu.sh [--headless] [--tcg] [--iso PATH] [--memory 6G] [--smp 4]
+#   ./test-qemu.sh [--headless] [--tcg] [--iso PATH] [--memory 4G] [--smp 4]
+#                  [--timeout SECONDS] [--check|--no-check]
 #
-# Boots the newest ISO from ./out under UEFI (OVMF) with KVM, and tees the
-# firmware + kernel console to ./logs/qemu-boot.log.
+# Boots the newest ./out/kyroos-*.iso under UEFI with a serial log. In
+# --headless mode it asserts that the boot actually reached a graphical
+# session, instead of only proving that QEMU started:
 #
-# WHY UEFI AND A WRITABLE VARS COPY
-#   The firmware needs a writable NVRAM to record its boot entry. Using
-#   OVMF_CODE.fd read-only and a throwaway copy of OVMF_VARS.fd means the test
-#   cannot corrupt your host's EFI variables and every run starts clean.
+#   * Reached target Graphical Interface
+#   * greetd started
+#   * a KYROOS_SESSION marker written by start-hyprland-smart
+#   * no kernel panic / failed archiso mount
 #
-# WHY THE SERIAL LOG MATTERS
-#   A black screen tells you nothing. With 'console=ttyS0' first in the kernel
-#   command line, the entire boot — firmware, bootloader, initramfs, systemd —
-#   is captured to a file you can read after the VM dies.
+# The same script is used by GitHub Actions with --headless --timeout 240.
 # =============================================================================
 
 set -Eeuo pipefail
@@ -26,30 +25,35 @@ LOGS="$ROOT/logs"
 LOG="$LOGS/qemu-boot.log"
 
 ISO=""
-MEMORY="6G"
+MEMORY="4G"
 SMP="4"
 HEADLESS=0
 FORCE_TCG=0
+TIMEOUT=0
+CHECK=-1
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --iso)      ISO="$2"; shift 2 ;;
         --memory|-m) MEMORY="$2"; shift 2 ;;
         --smp)      SMP="$2"; shift 2 ;;
+        --timeout)  TIMEOUT="$2"; shift 2 ;;
         --headless) HEADLESS=1; shift ;;
         --tcg)      FORCE_TCG=1; shift ;;
-        -h|--help)  sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --check)    CHECK=1; shift ;;
+        --no-check) CHECK=0; shift ;;
+        -h|--help)  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
 
-die() { printf '\033[1;31mERR\033[0m %s\n' "$*" >&2; exit 1; }
-log() { printf '\033[1;35m::\033[0m %s\n' "$*"; }
-warn(){ printf '\033[1;33m!!\033[0m %s\n' "$*"; }
+die()  { printf '\033[1;31mERR\033[0m %s\n' "$*" >&2; exit 1; }
+log()  { printf '\033[1;35m::\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m!!\033[0m %s\n' "$*"; }
+ok()   { printf '\033[1;32m ok \033[0m %s\n' "$*"; }
 
-command -v qemu-system-x86_64 >/dev/null 2>&1 || die "qemu-system-x86_64 not found (pacman -S qemu-full)"
+command -v qemu-system-x86_64 >/dev/null 2>&1 || die "qemu-system-x86_64 not found (pacman -S qemu-system-x86)"
 
-# ------------------------------------------------------------------- ISO
 if [[ -z "$ISO" ]]; then
     ISO="$(find "$OUT" -maxdepth 1 -name 'kyroos-*.iso' -printf '%T@ %p\n' 2>/dev/null \
            | sort -n | tail -1 | cut -d' ' -f2-)"
@@ -59,7 +63,7 @@ log "ISO: $ISO ($(du -h "$ISO" | cut -f1))"
 
 # ------------------------------------------------------------------ OVMF
 find_ovmf() {
-    local code vars
+    local pair code vars
     for pair in \
         "/usr/share/edk2/x64/OVMF_CODE.4m.fd:/usr/share/edk2/x64/OVMF_VARS.4m.fd" \
         "/usr/share/edk2/x64/OVMF_CODE.fd:/usr/share/edk2/x64/OVMF_VARS.fd" \
@@ -77,9 +81,7 @@ find_ovmf() {
 }
 
 mapfile -t OVMF < <(find_ovmf || true)
-if (( ${#OVMF[@]} != 2 )); then
-    die "OVMF firmware not found — install edk2-ovmf (Arch: /usr/share/edk2/x64/OVMF_CODE.4m.fd)"
-fi
+(( ${#OVMF[@]} == 2 )) || die "OVMF firmware not found — install edk2-ovmf"
 OVMF_CODE="${OVMF[0]}"
 OVMF_VARS_SRC="${OVMF[1]}"
 log "firmware: $OVMF_CODE"
@@ -92,56 +94,107 @@ chmod u+w "$OVMF_VARS"
 # ------------------------------------------------------------------- KVM
 ACCEL_ARGS=()
 if (( FORCE_TCG == 0 )) && [[ -r /dev/kvm && -w /dev/kvm ]]; then
-    ACCEL_ARGS=(-enable-kvm -cpu host)
+    ACCEL_ARGS=(-accel kvm -cpu host)
     log "KVM acceleration enabled"
 else
     if (( FORCE_TCG == 0 )); then
-        warn "/dev/kvm not accessible; falling back to TCG (very slow)"
+        warn "/dev/kvm not accessible; falling back to TCG (slow)"
     fi
-    ACCEL_ARGS=(-accel tcg -cpu max)
+    ACCEL_ARGS=(-accel tcg,thread=multi -cpu max)
 fi
 
 # --------------------------------------------------------------- display
-DISPLAY_ARGS=(-device virtio-vga-gl -display gtk,gl=on)
 if (( HEADLESS == 1 )); then
-    # virtio-vga-gl needs a GL-capable display backend; for a pure serial run
-    # use the plain virtio GPU and no window.
     DISPLAY_ARGS=(-device virtio-gpu-pci -display none)
-    log "headless: serial log only"
+    [[ "$CHECK" == "-1" ]] && CHECK=1
+    log "headless: serial log + boot assertions"
+else
+    DISPLAY_ARGS=(-device virtio-vga-gl -display gtk,gl=on)
+    [[ "$CHECK" == "-1" ]] && CHECK=0
 fi
 
 # ------------------------------------------------------------------ run
 : >"$LOG"
-log "booting… console output -> $LOG"
-log "press Ctrl-A X in the QEMU monitor, or close the window, to stop"
+log "booting… console -> $LOG (timeout: ${TIMEOUT:-none}s)"
+if (( TIMEOUT > 0 )); then
+    log "QEMU will be terminated after ${TIMEOUT}s"
+fi
+
+QEMU=(
+    qemu-system-x86_64
+    -machine q35
+    "${ACCEL_ARGS[@]}"
+    -smp "$SMP"
+    -m "$MEMORY"
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE"
+    -drive if=pflash,format=raw,file="$OVMF_VARS"
+    -drive file="$ISO",media=cdrom,readonly=on
+    -boot order=d
+    "${DISPLAY_ARGS[@]}"
+    -device qemu-xhci
+    -device usb-tablet
+    -netdev user,id=net0 -device virtio-net-pci,netdev=net0
+    -rtc base=localtime
+    -serial "file:$LOG"
+    -monitor none
+    -no-reboot
+)
 
 set +e
-qemu-system-x86_64 \
-    -machine q35 \
-    "${ACCEL_ARGS[@]}" \
-    -smp "$SMP" \
-    -m "$MEMORY" \
-    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
-    -drive if=pflash,format=raw,file="$OVMF_VARS" \
-    -drive file="$ISO",media=cdrom,readonly=on \
-    -boot order=d \
-    "${DISPLAY_ARGS[@]}" \
-    -device qemu-xhci \
-    -device usb-tablet \
-    -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
-    -rtc base=localtime \
-    -serial "file:$LOG" \
-    -monitor none \
-    -no-reboot
-rc=$?
+if (( TIMEOUT > 0 )) && command -v timeout >/dev/null 2>&1; then
+    timeout --foreground "$TIMEOUT" "${QEMU[@]}"
+    rc=$?
+else
+    "${QEMU[@]}"
+    rc=$?
+fi
 set -e
 
-echo
-if grep -qiE 'Kernel panic|not syncing|Failed to mount|dracut|archiso.*not found' "$LOG" 2>/dev/null; then
-    warn "boot log contains errors:"
-    grep -inE 'Kernel panic|not syncing|Failed to mount|archiso.*not found' "$LOG" | tail -20
-else
-    log "no fatal patterns in $LOG"
+(( rc == 124 )) && warn "QEMU hit the ${TIMEOUT}s timeout; checking the partial log"
+
+# ---------------------------------------------------------------- assert
+fatal_pattern='Kernel panic|not syncing|Failed to mount|archiso.*not found'
+if grep -qiE "$fatal_pattern" "$LOG"; then
+    warn "fatal patterns found in boot log:"
+    grep -inE "$fatal_pattern" "$LOG" | tail -20
+    exit 1
 fi
+
+if (( CHECK == 1 )); then
+    fail=0
+    if grep -qi 'Reached target Graphical Interface' "$LOG"; then
+        ok "reached Graphical Interface"
+    else
+        warn "boot log never reached Graphical Interface"
+        fail=1
+    fi
+    if grep -qiE 'Started (greetd|Greetd)' "$LOG"; then
+        ok "greetd started"
+    else
+        warn "boot log has no greetd startup"
+        fail=1
+    fi
+    if grep -q 'KYROOS_SESSION' "$LOG"; then
+        ok "start-hyprland-smart reached the compositor exec"
+    else
+        warn "no KYROOS_SESSION marker (greetd autologin did not run start-hyprland-smart)"
+        fail=1
+    fi
+    if grep -q 'KYROOS_HYPRLAND_ALIVE' "$LOG"; then
+        ok "Hyprland process alive after 3s"
+    else
+        warn "no KYROOS_HYPRLAND_ALIVE marker (headless GPU may lack EGL; verify on hardware)"
+    fi
+    if (( fail == 0 )); then
+        ok "boot smoke test passed"
+    else
+        warn "boot log tail:"
+        tail -40 "$LOG"
+        exit 1
+    fi
+else
+    log "no assertions requested (--check enables them)"
+fi
+
 log "boot log: $LOG"
-exit "$rc"
+exit 0
