@@ -243,6 +243,7 @@ fi
 cp -a /etc/skel/. "/home/$USERNAME/" 2>/dev/null || true
 chown -R "$USERNAME:$USERNAME" "/home/$USERNAME"
 systemctl set-default graphical.target >/dev/null 2>&1 || true
+systemctl mask getty@tty1.service >/dev/null 2>&1 || true
 POST
 
 chmod +x /mnt/root/kyroos-post.sh

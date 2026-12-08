@@ -84,6 +84,10 @@ done
 # A live ISO must never stop at an interactive first-boot wizard.
 systemctl mask systemd-firstboot.service >/dev/null 2>&1 || true
 
+# greetd owns vt 1. A getty on the same VT makes greetd fail to open it and
+# leaves the machine at a text login. tty2+ remain available for recovery.
+systemctl mask getty@tty1.service >/dev/null 2>&1 || true
+
 # --------------------------------------------------------------- defaults
 systemctl set-default graphical.target >/dev/null 2>&1 || true
 timedatectl set-timezone UTC >/dev/null 2>&1 || true
