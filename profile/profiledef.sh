@@ -88,6 +88,7 @@ file_permissions=(
   ["/usr/local/bin/kyroos-clipboard"]="0:0:755"
   ["/usr/local/bin/kyroos-doctor"]="0:0:755"
   ["/usr/local/bin/kyroos-archinstall"]="0:0:755"
+  ["/usr/local/bin/kyroos-boot-report"]="0:0:755"
   ["/usr/local/bin/kyroos-cpu-status"]="0:0:755"
   ["/usr/local/bin/kyroos-dock"]="0:0:755"
   ["/usr/local/bin/kyroos-fullscreen-watch"]="0:0:755"

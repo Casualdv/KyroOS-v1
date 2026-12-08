@@ -164,14 +164,22 @@ fi
 
 if (( CHECK == 1 )); then
     fail=0
-    if grep -qi 'Reached target Graphical Interface' "$LOG"; then
+    if grep -q 'KYROOS_BOOT_REPORT' "$LOG"; then
+        ok "boot report received on the serial console"
+    else
+        warn "no KYROOS_BOOT_REPORT (timer did not run or serial console unavailable)"
+        fail=1
+    fi
+    if grep -qi 'Reached target Graphical Interface' "$LOG" || \
+       grep -q '^graphical: active' "$LOG"; then
         ok "reached Graphical Interface"
     else
         warn "boot log never reached Graphical Interface"
         fail=1
     fi
-    if grep -qiE 'Started (greetd|Greetd)' "$LOG"; then
-        ok "greetd started"
+    if grep -qiE 'Started (greetd|Greetd)' "$LOG" || \
+       grep -q '^greetd   : active' "$LOG"; then
+        ok "greetd running"
     else
         warn "boot log has no greetd startup"
         fail=1
@@ -191,7 +199,7 @@ if (( CHECK == 1 )); then
         ok "boot smoke test passed"
     else
         warn "boot log tail:"
-        tail -40 "$LOG"
+        tail -80 "$LOG"
         exit 1
     fi
 else

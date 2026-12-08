@@ -69,10 +69,10 @@ enable_unit fstrim.timer
 enable_unit pkgfile-update.timer
 enable_unit kyroos-hw-tune.service
 enable_unit ryzen-thermal-boost.service
-# Temporary bring-up diagnostic: dumps pending jobs/failed units to the serial
-# console 25 s after boot. Remove once the greetd path is validated.
+# Bring-up diagnostic: writes the real unit state to /dev/ttyS0 20 s after boot
+# so the CI harness can assert graphical/greetd without reading the journal.
+# Keep it: it costs one short-lived oneshot and makes boot failures diagnosable.
 enable_unit kyroos-boot-debug.timer
-enable_unit kyroos-boot-debug-early.service
 enable_unit systemd-timesyncd.service
 
 # ------------------------------------------------------------------- masks

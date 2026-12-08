@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# KyroOS — serial boot report (diagnostic).
+#
+# Runs 20 s after boot from kyroos-boot-debug.service and writes straight to the
+# serial console. It does NOT go through /dev/kmsg: systemd-sysctl sets
+# kernel.printk to 4, which silently drops info-level kernel messages, so the
+# journal text never reaches the QEMU serial log. Writing to /dev/ttyS0 is the
+# only reliable path from inside the guest to the CI boot harness.
+set -u
+
+REPORT=/dev/ttyS0
+[[ -w "$REPORT" ]] || exit 0
+
+exec >"$REPORT" 2>&1
+
+printf '\n=== KYROOS_BOOT_REPORT ===\n'
+printf 'kernel   : %s\n' "$(uname -r)"
+printf 'graphical: %s\n' "$(systemctl is-active graphical.target 2>/dev/null || echo unknown)"
+printf 'multi-user: %s\n' "$(systemctl is-active multi-user.target 2>/dev/null || echo unknown)"
+printf 'greetd   : %s\n' "$(systemctl is-active greetd.service 2>/dev/null || echo unknown)"
+printf 'session  : %s\n' "$(systemctl is-active start-hyprland-smart.service 2>/dev/null || echo n/a)"
+
+printf '\n--- failed units ---\n'
+systemctl --failed --no-pager 2>&1 || true
+
+printf '\n--- pending jobs ---\n'
+systemctl list-jobs --no-pager 2>&1 || true
+
+printf '\n--- greetd status ---\n'
+systemctl status greetd.service --no-pager -l 2>&1 | head -30 || true
+
+printf '\n--- greetd journal ---\n'
+journalctl -b -u greetd.service --no-pager -n 60 2>&1 || true
+
+printf '\n--- greetd session journal ---\n'
+journalctl -b -t greetd --no-pager -n 40 2>&1 || true
+
+printf '\n--- compositor session log ---\n'
+if [[ -r /home/live/.local/state/kyroos/session.log ]]; then
+    tail -n 60 /home/live/.local/state/kyroos/session.log
+else
+    echo "no session.log"
+fi
+
+printf '\n--- DRM devices ---\n'
+ls -l /dev/dri 2>&1 || true
+
+printf '=== END KYROOS_BOOT_REPORT ===\n'
