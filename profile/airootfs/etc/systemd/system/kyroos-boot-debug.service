@@ -1,0 +1,7 @@
+[Unit]
+Description=KyroOS boot diagnostics (temporary)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo "=== KYROOS_BOOT_DEBUG ===" > /dev/kmsg; systemctl list-jobs >> /dev/kmsg 2>&1; echo "--- failed ---" >> /dev/kmsg; systemctl --failed --no-pager >> /dev/kmsg 2>&1; echo "--- greetd ---" >> /dev/kmsg; systemctl status greetd --no-pager -l >> /dev/kmsg 2>&1; echo "--- greetd journal ---" >> /dev/kmsg; journalctl -b -u greetd -u start-hyprland-smart --no-pager -n 120 >> /dev/kmsg 2>&1; echo "=== END KYROOS_BOOT_DEBUG ===" > /dev/kmsg'

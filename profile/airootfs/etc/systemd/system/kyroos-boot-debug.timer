@@ -1,0 +1,9 @@
+[Unit]
+Description=KyroOS boot diagnostics timer (temporary)
+
+[Timer]
+OnBootSec=25s
+Unit=kyroos-boot-debug.service
+
+[Install]
+WantedBy=timers.target

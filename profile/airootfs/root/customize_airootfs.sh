@@ -69,6 +69,9 @@ enable_unit fstrim.timer
 enable_unit pkgfile-update.timer
 enable_unit kyroos-hw-tune.service
 enable_unit ryzen-thermal-boost.service
+# Temporary bring-up diagnostic: dumps pending jobs/failed units to the serial
+# console 25 s after boot. Remove once the greetd path is validated.
+enable_unit kyroos-boot-debug.timer
 enable_unit systemd-timesyncd.service
 
 # ------------------------------------------------------------------- masks
