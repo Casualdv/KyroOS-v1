@@ -175,14 +175,14 @@ setup_keyring() {
     rm -rf "$PROFILE/airootfs/etc/pacman.d/gnupg"
     cp -a "$KEYRING/gnupg" "$PROFILE/airootfs/etc/pacman.d/gnupg"
 
-    # Never ship the build host's secret key inside a downloadable ISO. Only the
-    # public keyring + trust database are needed to verify packages; the secret
-    # master key created by 'pacman-key --init' stays on the build machine.
-    rm -rf "$PROFILE/airootfs/etc/pacman.d/gnupg/private-keys-v1.d" \
-           "$PROFILE/airootfs/etc/pacman.d/gnupg/secring.gpg" 2>/dev/null || true
-
+    # Keep the private master key through pacstrap. archlinux-keyring and
+    # cachyos-keyring run 'pacman-key --populate' in their install scripts and
+    # need it to locally sign keys; stripping it here produced
+    # "There is no secret key available to sign with" during the build.
+    # customize_airootfs.sh removes the private material after pacstrap, before
+    # the squashfs is created.
     chmod -R go-rwx "$PROFILE/airootfs/etc/pacman.d/gnupg"
-    ok "keyring seeded into profile/airootfs/etc/pacman.d/gnupg (secret keys stripped)"
+    ok "keyring seeded into profile/airootfs/etc/pacman.d/gnupg (stripped after pacstrap)"
 }
 
 # --------------------------------------------------------- Omarchy vendor

@@ -34,7 +34,13 @@ if ! pacman-key --list-keys F3B607488DB35A47 >/dev/null 2>&1; then
 fi
 
 # The overlay copy does not preserve modes; gpg requires 0700 on its homedir.
+# Private keys were needed by the keyring packages during pacstrap; they must
+# not remain in a downloadable ISO.
+rm -rf /etc/pacman.d/gnupg/private-keys-v1.d /etc/pacman.d/gnupg/secring.gpg 2>/dev/null || true
 chmod -R go-rwx /etc/pacman.d/gnupg 2>/dev/null || true
+# sudo/polkit expect 0750 on their drop-in directories.
+chmod 750 /etc/sudoers.d 2>/dev/null || true
+chmod 750 /etc/polkit-1/rules.d 2>/dev/null || true
 
 # --------------------------------------------------------- service enabling
 # enable_unit <unit>: enable only if the unit file actually exists, so a package
