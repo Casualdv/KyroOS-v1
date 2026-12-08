@@ -1,0 +1,13 @@
+[Unit]
+Description=KyroOS early boot diagnostics (temporary)
+DefaultDependencies=no
+After=local-fs.target
+Wants=local-fs.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=15s
+ExecStart=/bin/sh -c 'echo "=== KYROOS_EARLY_DEBUG ===" > /dev/kmsg; echo "--- jobs ---" >> /dev/kmsg; systemctl list-jobs >> /dev/kmsg 2>&1; echo "--- failed ---" >> /dev/kmsg; systemctl --failed --no-pager >> /dev/kmsg 2>&1; echo "--- greetd ---" >> /dev/kmsg; systemctl status greetd --no-pager -l >> /dev/kmsg 2>&1; echo "--- journal ---" >> /dev/kmsg; journalctl -b --no-pager -n 180 >> /dev/kmsg 2>&1; echo "=== END KYROOS_EARLY_DEBUG ===" > /dev/kmsg'
+
+[Install]
+WantedBy=local-fs.target

@@ -72,6 +72,7 @@ enable_unit ryzen-thermal-boost.service
 # Temporary bring-up diagnostic: dumps pending jobs/failed units to the serial
 # console 25 s after boot. Remove once the greetd path is validated.
 enable_unit kyroos-boot-debug.timer
+enable_unit kyroos-boot-debug-early.service
 enable_unit systemd-timesyncd.service
 
 # ------------------------------------------------------------------- masks
