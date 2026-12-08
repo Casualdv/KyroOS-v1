@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# KyroOS — clipboard history picker.
+set -uo pipefail
+command -v cliphist >/dev/null 2>&1 || exit 0
+
+selection="$(cliphist list | fuzzel --dmenu --prompt 'Clipboard ❯ ')" || exit 0
+[[ -n "$selection" ]] || exit 0
+printf '%s' "$selection" | cliphist decode | wl-copy

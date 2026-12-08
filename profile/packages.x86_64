@@ -10,8 +10,6 @@
 # reason, because a silent substitution is how distros rot.
 
 # ---------------------------------------------------------------- kernel
-# linux-cachyos is the PREEMPT_DYNAMIC x86-64-v3 kernel; preempt=full on the
-# command line selects the low-latency scheduler at boot.
 linux-cachyos
 linux-cachyos-headers
 # [SUBST] nvidia-open-dkms -> linux-cachyos-nvidia-open
@@ -104,6 +102,7 @@ pipewire-alsa
 pipewire-pulse
 pipewire-jack
 wireplumber
+lm_sensors
 
 # ------------------------------------------ power / thermal / GPU control
 power-profiles-daemon
@@ -117,8 +116,11 @@ lact
 hyprland
 hyprlock
 hypridle
+hyprsunset
 waybar
+nwg-dock-hyprland
 foot
+kitty
 fuzzel
 mako
 swaybg
@@ -150,7 +152,11 @@ thunar
 thunar-volman
 gvfs
 udisks2
-firefox
+# [SUBST] librewolf-bin -> librewolf
+# CachyOS publishes a prebuilt librewolf package (the AUR -bin name is not in
+# the binary repos). If it ever disappears, build.sh swaps this line for
+# firefox before the pre-flight, so mkarchiso cannot fail on a browser rename.
+librewolf
 mpv
 imv
 zathura
@@ -180,22 +186,38 @@ xdg-terminal-exec
 xdg-utils
 gnome-keyring
 libsecret
+python
+python-gobject
+gtk3
+gtk4
+gtk-layer-shell
 
 # ------------------------------------------------------ system installer
 archinstall
 # [DROP] calamares: the CachyOS packages are cachyos-calamares-qt6-* and are
 # wired to CachyOS's own ISO layout, module configs and netinstall. Dropping a
 # half-configured Calamares into a foreign ISO produces a broken installer, so
-# archinstall is the supported path and gets a desktop launcher.
+# archinstall is the supported custom path and gets a desktop launcher.
 arch-install-scripts
+
+# --------------------------------------------- Limine, Btrfs, snapshots
+# CachyOS packages the full Limine + Snapper integration; do not hand-roll it.
+# The live ISO only needs the bootloader and snapper so the Settings page can
+# inspect them. The integration packages are installed into the *target* by
+# kyroos-install-express (see TARGET_EXTRA there): shipping
+# limine-mkinitcpio-hook in the live root would put its mkinitcpio wrapper ahead
+# of the real one while mkarchiso builds the ISO initramfs.
+limine
+snapper
+os-prober
 
 # ------------------------------------------------------ live ISO plumbing
 mkinitcpio
 mkinitcpio-archiso
 mkinitcpio-nfs-utils
 syslinux
-grub
 efibootmgr
+gptfdisk
 dosfstools
 mtools
 zstd

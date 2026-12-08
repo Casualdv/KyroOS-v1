@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# KyroOS — set the Ryzen Tctl ceiling (80 cool / 86 balanced / 90 max).
+set -uo pipefail
+value="${1:-86}"
+case "$value" in
+    80|86|90) ;;
+    *) echo "usage: kyroos-thermal {80|86|90}" >&2; exit 2 ;;
+esac
+if [[ ${EUID:-1000} -ne 0 ]]; then exec sudo -- "$0" "$value"; fi
+
+mkdir -p /etc/kyroos
+printf '%s\n' "$value" >/etc/kyroos/thermal-ceiling
+
+if command -v ryzenadj >/dev/null 2>&1 && ryzenadj -i >/dev/null 2>&1; then
+    ryzenadj "--tctl-temp=${value}" >/dev/null 2>&1 \
+        && echo "Ryzen Tctl ceiling set to ${value}C" \
+        || echo "ryzenadj rejected --tctl-temp=${value}; firmware may lock it"
+else
+    echo "ryzenadj not installed; ceiling saved for when it is"
+fi

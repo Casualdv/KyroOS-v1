@@ -81,6 +81,22 @@ systemctl mask systemd-firstboot.service >/dev/null 2>&1 || true
 systemctl set-default graphical.target >/dev/null 2>&1 || true
 timedatectl set-timezone UTC >/dev/null 2>&1 || true
 
+# ------------------------------------------------------------- live home
+# Belt and braces: the profile ships /home/live, but if a package or a
+# display manager created an empty home, seed it from skel and fix ownership.
+mkdir -p /home/live
+if [[ ! -s /home/live/.config/hypr/hyprland.conf ]]; then
+    cp -a /etc/skel/. /home/live/ 2>/dev/null || true
+fi
+rm -f /home/live/.config/hypr/hyprland.lua 2>/dev/null || true
+chown -R 1000:1000 /home/live 2>/dev/null || true
+chmod 750 /home/live 2>/dev/null || true
+[[ -d /home/live/.config ]] && chmod 755 /home/live/.config 2>/dev/null || true
+
+# Desktop database / font cache: cheap at build time, avoids first-login stalls.
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q 2>/dev/null || true
+command -v fc-cache >/dev/null 2>&1 && fc-cache -f >/dev/null 2>&1 || true
+
 # ------------------------------------------------------------------ tidy
 # The pacman sync DBs and package cache are useless inside a squashfs and cost
 # tens of MB of ISO size.

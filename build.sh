@@ -29,6 +29,15 @@ OUT="$ROOT/out"
 CACHE="$ROOT/.cache"
 KEYRING="$CACHE/keyring"
 
+# If the browser fallback rewrites the manifest, put the original back on exit
+# (success or failure) so a local checkout is not left modified.
+restore_manifest() {
+    if [[ -f "$PROFILE/packages.x86_64.fallback" ]]; then
+        mv -f "$PROFILE/packages.x86_64.fallback" "$PROFILE/packages.x86_64"
+    fi
+}
+trap restore_manifest EXIT
+
 OMARCHY_REPO="${OMARCHY_REPO:-https://github.com/omacom/omarchy.git}"
 OMARCHY_REF="${OMARCHY_REF:-v4.6.0}"
 CACHYOS_KEY="${CACHYOS_KEY:-F3B607488DB35A47}"
@@ -189,6 +198,53 @@ vendor_omarchy() {
     fi
 }
 
+# ------------------------------------------------------- browser fallback
+# The brief asks for librewolf-bin, which is AUR-only. CachyOS publishes the
+# prebuilt 'librewolf'. If that ever disappears, swap in firefox before the
+# pre-flight instead of failing the build.
+resolve_browser() {
+    local cache="$CACHE/verify"
+    local -a args=(--config "$PROFILE/pacman.conf" --dbpath "$cache")
+    [[ -d "$KEYRING/gnupg" ]] && args+=(--gpgdir "$KEYRING/gnupg")
+    mkdir -p "$cache"
+    pacman "${args[@]}" -Sy >/dev/null 2>&1 || true
+    if pacman "${args[@]}" -Si librewolf >/dev/null 2>&1; then
+        ok "browser: librewolf"
+        return 0
+    fi
+    warn "librewolf is not in the binary repos; falling back to firefox"
+    cp -f "$PROFILE/packages.x86_64" "$PROFILE/packages.x86_64.fallback"
+    sed -i 's/^librewolf$/firefox/' "$PROFILE/packages.x86_64"
+}
+
+# ------------------------------------------------------------ live home
+# /home/live is shipped populated, but keep it in lock-step with /etc/skel at
+# build time so a config edit can never apply to only one of them.
+sync_live_home() {
+    log "syncing /etc/skel into /home/live"
+    install -d "$PROFILE/airootfs/home/live"
+    cp -a "$PROFILE/airootfs/etc/skel/." "$PROFILE/airootfs/home/live/"
+    rm -f "$PROFILE/airootfs/home/live/.config/hypr/hyprland.lua"
+    install -Dm644 "$PROFILE/packages.x86_64" "$PROFILE/airootfs/usr/share/kyroos/packages.x86_64"
+}
+
+# ------------------------------------------------------------ python gate
+# The GTK apps are not executed during the ISO build, but a syntax error here
+# would only show up on bare metal. Compile them when the host has python.
+check_python() {
+    if ! command -v python >/dev/null 2>&1; then
+        warn "python not on the build host; skipping GTK syntax check"
+        return 0
+    fi
+    local f
+    for f in kyroos-welcome kyroos-settings kyroos-fullscreen-watch install-kyroos; do
+        python -m py_compile "$PROFILE/airootfs/usr/local/bin/$f" \
+            || die "python syntax error in $f"
+    done
+    find "$PROFILE/airootfs/usr/local/bin" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
+    ok "GTK helper syntax clean"
+}
+
 # ------------------------------------------------------ package pre-flight
 preflight_packages() {
     log "resolving every package against the live repositories"
@@ -236,6 +292,8 @@ main() {
     # mkarchiso restores modes for the airootfs via file_permissions, but the
     # build-time tools must be executable *now*.
     chmod +x "$ROOT"/tools/*.sh "$ROOT"/build.sh "$ROOT"/test-qemu.sh 2>/dev/null || true
+    chmod +x "$PROFILE"/airootfs/usr/local/bin/* 2>/dev/null || true
+    chmod +x "$PROFILE"/airootfs/root/customize_airootfs.sh 2>/dev/null || true
 
     # The shipped profile is complete and self-contained, so this only fires if
     # profiledef.sh is genuinely missing (broken checkout / new derivative).
@@ -247,7 +305,10 @@ main() {
 
     check_host
     setup_keyring
+    resolve_browser
+    sync_live_home
     vendor_omarchy
+    check_python
     preflight_packages
     clean_previous
     run_build

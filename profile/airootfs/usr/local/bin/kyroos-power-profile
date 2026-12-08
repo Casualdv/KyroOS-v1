@@ -77,13 +77,13 @@ if [[ -x /usr/local/bin/ryzen-thermal-boost ]]; then
 fi
 
 # --- NVIDIA PowerMizer ----------------------------------------------------
-# On battery prefer efficiency; on AC let the GPU ramp. Silently skipped when
-# the dGPU is runtime-suspended (the common idle case) or absent.
+# Only Dedicated GPU mode should hold persistence mode. In hybrid mode any
+# nvidia-smi call can wake the dGPU and break the 0 W D3cold idle state, so we
+# deliberately do nothing here unless the user chose dgpu.
 if command -v nvidia-smi >/dev/null 2>&1; then
-    if [[ "$STATE" == "ac" ]]; then
+    GPU_MODE="$(cat /etc/kyroos/gpu-mode 2>/dev/null || echo hybrid)"
+    if [[ "$GPU_MODE" == "dgpu" ]]; then
         nvidia-smi -pm 1 >/dev/null 2>&1 || true
-    else
-        nvidia-smi -pm 0 >/dev/null 2>&1 || true
     fi
 fi
 

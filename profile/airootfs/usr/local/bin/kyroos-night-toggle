@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# KyroOS — hyprsunset toggle: no arg toggles, "on"/"off", or "--set <kelvin>".
+set -uo pipefail
+RUNTIME="${XDG_RUNTIME_DIR:-/tmp}"
+STATE="$RUNTIME/kyroos-night-temp"
+DEFAULT=3500
+
+command -v hyprsunset >/dev/null 2>&1 || { echo "hyprsunset not installed" >&2; exit 1; }
+
+apply() {
+    local k="$1"
+    pkill -x hyprsunset 2>/dev/null || true
+    setsid hyprsunset -t "$k" >/dev/null 2>&1 &
+    printf '%s\n' "$k" >"$STATE"
+}
+
+case "${1:-toggle}" in
+    off)
+        pkill -x hyprsunset 2>/dev/null || true
+        rm -f "$STATE"
+        ;;
+    on)
+        apply "$DEFAULT"
+        ;;
+    --set|set)
+        k="${2:-$DEFAULT}"
+        [[ "$k" =~ ^[0-9]+$ ]] || { echo "temperature must be an integer" >&2; exit 2; }
+        (( k < 1000 )) && k=1000
+        (( k > 6500 )) && k=6500
+        apply "$k"
+        ;;
+    toggle)
+        if [[ -s "$STATE" ]]; then
+            pkill -x hyprsunset 2>/dev/null || true
+            rm -f "$STATE"
+        else
+            apply "$DEFAULT"
+        fi
+        ;;
+    *)
+        echo "usage: kyroos-night-toggle [on|off|--set K]" >&2
+        exit 2
+        ;;
+esac

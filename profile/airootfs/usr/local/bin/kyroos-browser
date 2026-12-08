@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# KyroOS — one browser entry point, regardless of whether the ISO shipped
+# librewolf or the build-time fallback firefox.
+set -uo pipefail
+if command -v librewolf >/dev/null 2>&1; then
+    exec librewolf "$@"
+elif command -v firefox >/dev/null 2>&1; then
+    exec firefox "$@"
+else
+    printf 'No browser installed. Open KyroOS Settings -> Updates.\n' >&2
+    exit 1
+fi

@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# KyroOS — GPU temperature/power for Waybar (JSON). NVIDIA first, then amdgpu.
+set -uo pipefail
+
+temp="--"; power="--"; util="--"; kind="none"; name="GPU"
+
+# Never call nvidia-smi while the dGPU is runtime-suspended: the query itself
+# wakes the GPU and breaks D3cold. Read the PCI runtime state first.
+nv_present=0; nv_suspended=0
+for dev in /sys/bus/pci/devices/*; do
+    [[ -r "$dev/vendor" ]] || continue
+    [[ "$(cat "$dev/vendor" 2>/dev/null)" == "0x10de" ]] || continue
+    nv_present=1
+    [[ "$(cat "$dev/power/runtime_status" 2>/dev/null)" == "suspended" ]] && nv_suspended=1
+done
+if (( nv_present == 1 && nv_suspended == 1 )); then
+    printf '{"text":"GPU 0W","tooltip":"NVIDIA runtime-suspended (D3cold) — 0 W","class":"gpu-sleep"}\n'
+    exit 0
+fi
+
+if command -v nvidia-smi >/dev/null 2>&1 && (( nv_present == 1 )); then
+    out="$(nvidia-smi --query-gpu=name,temperature.gpu,power.draw,utilization.gpu \
+        --format=csv,noheader,nounits 2>/dev/null | head -1)"
+    if [[ -n "$out" ]]; then
+        IFS=',' read -r name temp power util <<<"$out"
+        name="$(printf '%s' "$name" | sed 's/^ *//; s/ *$//')"
+        temp="$(printf '%s' "$temp" | tr -d ' ')"
+        power="$(printf '%s' "$power" | tr -d ' ')"
+        util="$(printf '%s' "$util" | tr -d ' ')"
+        kind="nvidia"
+    fi
+fi
+
+if [[ "$kind" == "none" ]]; then
+    for hw in /sys/class/hwmon/hwmon*; do
+        [[ -r "$hw/name" ]] || continue
+        [[ "$(cat "$hw/name" 2>/dev/null)" == "amdgpu" ]] || continue
+        kind="amd"; name="Radeon"
+        [[ -r "$hw/temp1_input" ]] && temp=$(( $(cat "$hw/temp1_input") / 1000 ))
+        if [[ -r "$hw/power1_average" ]]; then
+            power=$(( $(cat "$hw/power1_average") / 1000000 ))
+        elif [[ -r "$hw/power1_input" ]]; then
+            power=$(( $(cat "$hw/power1_input") / 1000000 ))
+        fi
+        for busy in /sys/class/drm/card*/device/gpu_busy_percent; do
+            [[ -r "$busy" ]] && util="$(cat "$busy")" && break
+        done
+        break
+    done
+fi
+
+if [[ "$kind" == "none" && -r /sys/class/thermal/thermal_zone0/temp ]]; then
+    for hw in /sys/class/hwmon/hwmon*; do
+        [[ -r "$hw/name" ]] || continue
+        if [[ "$(cat "$hw/name" 2>/dev/null)" == "i915" || "$(cat "$hw/name" 2>/dev/null)" == "xe" ]]; then
+            kind="intel"; name="Intel"
+            [[ -r "$hw/temp1_input" ]] && temp=$(( $(cat "$hw/temp1_input") / 1000 ))
+            break
+        fi
+    done
+fi
+
+if [[ "$kind" == "none" ]]; then
+    printf '{"text":"GPU —","tooltip":"No GPU telemetry","class":"gpu"}\n'
+    exit 0
+fi
+
+text="GPU ${temp}°C"
+[[ "$power" != "--" ]] && text="$text ${power}W"
+printf '{"text":"%s","tooltip":"%s\\nTemp %s°C  Power %sW  Load %s%%","class":"gpu-%s"}\n' \
+    "$text" "$name" "$temp" "$power" "$util" "$kind"

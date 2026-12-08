@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# KyroOS — start the auto-hiding dock with a deterministic pinned set.
+# nwg-dock reads pinned class names from its cache directory.
+set -uo pipefail
+
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/nwg-dock-hyprland"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/nwg-dock-hyprland"
+mkdir -p "$CACHE" "$CONF"
+
+browser=librewolf
+command -v librewolf >/dev/null 2>&1 || browser=firefox
+
+cat >"$CACHE/nwg-dock-pinned" <<EOF
+$browser
+kitty
+thunar
+org.kyroos.Settings
+org.kyroos.Welcome
+kyroos-btop
+org.kyroos.Install
+EOF
+
+# Re-running the command toggles a resident dock; on session start there is no
+# instance yet. Avoid a duplicate if Hyprland reloaded the exec-once line.
+if pgrep -f 'nwg-dock-hyprland' >/dev/null 2>&1; then
+    pkill -RTMIN+2 -f 'nwg-dock-hyprland' 2>/dev/null || true
+    exit 0
+fi
+
+# Auto-hide is a Settings toggle. -d uses edge hotspots; -r stays resident.
+MODE=-d
+[[ "$(cat "$HOME/.config/kyroos/dock-autohide" 2>/dev/null || echo 1)" == "0" ]] && MODE=-r
+
+exec nwg-dock-hyprland "$MODE" -i 30 -p bottom -a center \
+    -mb 8 -ml 8 -mr 8 -hd 0 \
+    -c fuzzel -lp start -s style.css

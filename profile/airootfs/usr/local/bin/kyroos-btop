@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# System monitor in a terminal with a stable app-id for the dock.
+set -uo pipefail
+exec kitty --class kyroos-btop -T "KyroOS Monitor" -e btop

@@ -1,0 +1,729 @@
+#!/usr/bin/env python3
+# KyroOS Settings Center — native GTK3, live search across 7 categories.
+#
+# The window is a thin client over small root helpers (kyroos-gpu-mode,
+# kyroos-thermal, kyroos-scx) and standard tools (powerprofilesctl, hyprctl,
+# nmcli, bluetoothctl, snapper, limine-snapper-*). When a feature is absent it
+# shows why instead of failing silently.
+
+import csv
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+
+APP_ID = "org.kyroos.Settings"
+HOME = os.path.expanduser("~")
+CONF = os.path.join(HOME, ".config", "kyroos")
+HYPR_OVERRIDES = os.path.join(HOME, ".config", "hypr", "user-overrides.conf")
+DOCK_FLAG = os.path.join(CONF, "dock-autohide")
+
+CSS = b"""
+window { background-color: #08090c; color: #e2e8f0; }
+headerbar, .topbar { background: #0d0f14; border-bottom: 1px solid #1e222d; }
+label { color: #e2e8f0; }
+.dim { color: #8a8f9c; }
+.title { font-size: 22px; font-weight: 700; }
+.cat { padding: 10px 14px; color: #c8ccd6; }
+.cat:selected { background: #12141a; color: #7dd3fc; border-left: 3px solid #7dd3fc; }
+.section { font-size: 12px; font-weight: 700; color: #7dd3fc; margin-top: 12px; }
+.row-title { font-weight: 600; }
+.row-sub { font-size: 11px; color: #8a8f9c; }
+.value { color: #bae6fd; font-family: monospace; }
+.card { background: #12141a; border: 1px solid #1e222d; border-radius: 10px; padding: 12px; }
+entry { background: #0d0f14; color: #e2e8f0; border: 1px solid #1e222d; border-radius: 8px; padding: 6px; }
+button { background: #12141a; color: #e2e8f0; border: 1px solid #1e222d; border-radius: 8px; padding: 7px 12px; }
+button:hover { background: #1e222d; }
+button.suggested-action { background: #7dd3fc; color: #08090c; font-weight: 700; }
+switch { background: #1e222d; }
+combobox { background: #12141a; }
+"""
+
+
+def sh(argv, timeout=4):
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except Exception as exc:
+        return subprocess.CompletedProcess(argv, 1, "", str(exc))
+
+
+def read(path, default=""):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return default
+
+
+def write(path, text):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return True
+    except OSError:
+        return False
+
+
+class Settings(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
+        self.win = None
+        self.stack = None
+        self.search = None
+        self.rows = []          # (widget, page_index, keywords)
+        self.cat_buttons = []
+        self.pages = []
+        self._telemetry = {}
+        self._snap_rows = {}
+        self._snap_selected = None
+        self._night_timer = None
+        self._wanted_page = None
+
+    # ------------------------------------------------------------ helpers
+    def privileged(self, argv):
+        if os.geteuid() == 0:
+            subprocess.Popen(argv)
+        elif shutil.which("pkexec"):
+            subprocess.Popen(["pkexec"] + argv)
+        else:
+            subprocess.Popen(["sudo"] + argv)
+
+    def terminal(self, argv, title="KyroOS"):
+        subprocess.Popen(["kitty", "--class", "org.kyroos.Settings", "-T", title,
+                          "-e"] + argv)
+
+    def section(self, box, title, page):
+        lbl = Gtk.Label(label=title)
+        lbl.get_style_context().add_class("section")
+        lbl.set_xalign(0)
+        lbl.set_margin_top(10)
+        box.pack_start(lbl, False, False, 0)
+
+    def add_row(self, box, page, keywords, widget):
+        box.pack_start(widget, False, False, 0)
+        category = self.pages[page][1] if 0 <= page < len(self.pages) else ""
+        self.rows.append((widget, page, (category + " " + keywords).lower()))
+        return widget
+
+    def row_box(self, title, subtitle):
+        hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        hb.set_margin_top(5)
+        hb.set_margin_bottom(5)
+        vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        t = Gtk.Label(label=title)
+        t.get_style_context().add_class("row-title")
+        t.set_xalign(0)
+        vb.pack_start(t, False, False, 0)
+        if subtitle:
+            s = Gtk.Label(label=subtitle)
+            s.get_style_context().add_class("row-sub")
+            s.set_xalign(0)
+            s.set_line_wrap(True)
+            vb.pack_start(s, False, False, 0)
+        hb.pack_start(vb, True, True, 0)
+        return hb
+
+    def add_switch(self, box, page, title, subtitle, keywords, getter, setter):
+        hb = self.row_box(title, subtitle)
+        sw = Gtk.Switch()
+        sw.set_active(bool(getter()))
+        sw.set_valign(Gtk.Align.CENTER)
+        sw.connect("state-set", lambda _w, state: (setter(state), False)[1])
+        hb.pack_end(sw, False, False, 0)
+        self.add_row(box, page, keywords + " " + title, hb)
+
+    def add_button(self, box, page, title, subtitle, keywords, callback):
+        hb = self.row_box(title, subtitle)
+        btn = Gtk.Button(label="Open")
+        btn.connect("clicked", lambda *_: callback())
+        hb.pack_end(btn, False, False, 0)
+        self.add_row(box, page, keywords + " " + title, hb)
+
+    def add_combo(self, box, page, title, subtitle, keywords, options, current, callback):
+        hb = self.row_box(title, subtitle)
+        combo = Gtk.ComboBoxText()
+        for value, label in options:
+            combo.append(value, label)
+        ids = [v for v, _ in options]
+        if current in ids:
+            combo.set_active_id(current)
+        elif ids:
+            combo.set_active(0)
+        combo.connect("changed", lambda c: callback(c.get_active_id()))
+        hb.pack_end(combo, False, False, 0)
+        self.add_row(box, page, keywords + " " + title, hb)
+
+    def add_value(self, box, page, title, subtitle, keywords, value):
+        hb = self.row_box(title, subtitle)
+        lbl = Gtk.Label(label=value)
+        lbl.get_style_context().add_class("value")
+        hb.pack_end(lbl, False, False, 0)
+        self.add_row(box, page, keywords + " " + title, hb)
+        return lbl
+
+    def add_scale(self, box, page, title, subtitle, keywords, lo, hi, step, value, callback):
+        hb = self.row_box(title, subtitle)
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, step)
+        scale.set_value(value)
+        scale.set_size_request(220, -1)
+        scale.connect("value-changed", lambda s: callback(int(s.get_value())))
+        hb.pack_end(scale, False, False, 0)
+        self.add_row(box, page, keywords + " " + title, hb)
+
+    def page(self, name, title):
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_border_width(22)
+        scroll.add(box)
+        idx = len(self.pages)
+        self.pages.append((name, title, scroll, box))
+        self.stack.add_titled(scroll, name, title)
+        return idx, box
+
+    # ------------------------------------------------------------ activate
+    def do_activate(self):
+        if self.win:
+            self.win.present()
+            return
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        self.win = Gtk.ApplicationWindow(application=self, title="KyroOS Settings")
+        self.win.set_default_size(1120, 760)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        top.get_style_context().add_class("topbar")
+        top.set_border_width(12)
+        title = Gtk.Label(label="KyroOS Settings")
+        title.get_style_context().add_class("title")
+        title.set_xalign(0)
+        top.pack_start(title, False, False, 0)
+        self.search = Gtk.SearchEntry()
+        self.search.set_placeholder_text("Search settings…")
+        self.search.set_size_request(360, -1)
+        self.search.connect("search-changed", self.on_search)
+        top.pack_end(self.search, False, False, 0)
+        root.pack_start(top, False, False, 0)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        sidebar = Gtk.ListBox()
+        sidebar.set_size_request(210, -1)
+        sidebar.get_style_context().add_class("sidebar")
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.set_hexpand(True)
+
+        body.pack_start(sidebar, False, False, 0)
+        body.pack_start(self.stack, True, True, 0)
+        root.pack_start(body, True, True, 0)
+        self.win.add(root)
+
+        builders = [
+            ("graphics", "Graphics & GPU", self.build_graphics),
+            ("performance", "Performance", self.build_performance),
+            ("display", "Display", self.build_display),
+            ("audio", "Audio & Network", self.build_audio),
+            ("desktop", "Desktop & Keybinds", self.build_desktop),
+            ("snapshots", "Snapshots", self.build_snapshots),
+            ("updates", "Updates", self.build_updates),
+        ]
+        for name, label, builder in builders:
+            idx, box = self.page(name, label)
+            builder(idx, box)
+            row = Gtk.ListBoxRow()
+            lab = Gtk.Label(label=label)
+            lab.get_style_context().add_class("cat")
+            lab.set_xalign(0)
+            row.add(lab)
+            sidebar.add(row)
+            self.cat_buttons.append(row)
+
+        sidebar.connect("row-selected", self.on_cat)
+        sidebar.select_row(sidebar.get_row_at_index(0))
+        self.win.show_all()
+
+        if "--page" in sys.argv:
+            try:
+                want = sys.argv[sys.argv.index("--page") + 1]
+                for i, (name, *_rest) in enumerate(self.pages):
+                    if name == want:
+                        sidebar.select_row(sidebar.get_row_at_index(i))
+                        break
+            except (ValueError, IndexError):
+                pass
+
+        GLib.timeout_add_seconds(3, self.tick)
+
+    def on_cat(self, _lb, row):
+        if row is None:
+            return
+        idx = row.get_index()
+        if 0 <= idx < len(self.pages):
+            self.stack.set_visible_child_name(self.pages[idx][0])
+
+    def on_search(self, entry):
+        q = entry.get_text().strip().lower()
+        visible_pages = set()
+        for widget, page, keywords in self.rows:
+            vis = (not q) or (q in keywords)
+            widget.set_visible(vis)
+            if vis:
+                visible_pages.add(page)
+        for i, row in enumerate(self.cat_buttons):
+            row.set_visible(i in visible_pages)
+        if q and visible_pages:
+            current = self.stack.get_visible_child_name()
+            current_idx = next((i for i, p in enumerate(self.pages) if p[0] == current), 0)
+            if current_idx not in visible_pages:
+                first = min(visible_pages)
+                self.cat_buttons[first].get_parent().select_row(self.cat_buttons[first])
+                self.stack.set_visible_child_name(self.pages[first][0])
+
+    def tick(self):
+        try:
+            self.refresh_graphics()
+            self.refresh_performance()
+        except Exception:
+            pass
+        return True
+
+    def ok(self, message):
+        dlg = Gtk.MessageDialog(transient_for=self.win, flags=0,
+                                message_type=Gtk.MessageType.INFO,
+                                buttons=Gtk.ButtonsType.OK, text=message)
+        dlg.run()
+        dlg.destroy()
+
+    # ------------------------------------------------------------ graphics
+    def build_graphics(self, page, box):
+        mode = read("/etc/kyroos/gpu-mode", "hybrid") or "hybrid"
+        self.add_combo(
+            box, page, "GPU Mode", "Hybrid sleeps the NVIDIA GPU in D3cold and offloads on demand.",
+            "gpu graphics hybrid dgpu igpu nvidia prime",
+            [("hybrid", "Hybrid (0 W sleep + PRIME)"),
+             ("dgpu", "Dedicated GPU (max FPS)"),
+             ("igpu", "Integrated only (max battery)")],
+            mode, self.set_gpu_mode)
+
+        self.telemetry_gpu = self.add_value(box, page, "GPU telemetry", "", "vram gpu memory", "…")
+        self.telemetry_d3 = self.add_value(box, page, "NVIDIA runtime", "suspended = D3cold", "d3cold rtd3 sleep", "…")
+        self.section(box, "Tools", page)
+        self.add_button(box, page, "NVIDIA Settings", "Clocks, PRIME profiles, fan curves.",
+                        "nvidia settings clocks", lambda: subprocess.Popen(["nvidia-settings"]))
+        self.add_button(box, page, "LACT", "GPU fan / power control daemon UI.",
+                        "lact fan power gpu", lambda: subprocess.Popen(["lact"]))
+        self.refresh_graphics()
+
+    def set_gpu_mode(self, value):
+        if not value:
+            return
+        self.privileged(["kyroos-gpu-mode", value])
+        self.ok(f"GPU mode set to {value}. Log out and back in to apply the DRM device.")
+
+    def refresh_graphics(self):
+        if not hasattr(self, "telemetry_gpu"):
+            return
+        gpu = "no NVIDIA telemetry"
+        nv_status = "no NVIDIA device"
+        for dev in os.listdir("/sys/bus/pci/devices"):
+            base = os.path.join("/sys/bus/pci/devices", dev)
+            try:
+                if read(os.path.join(base, "vendor")) == "0x10de":
+                    nv_status = read(os.path.join(base, "power/runtime_status"), "unknown")
+                    break
+            except OSError:
+                continue
+        self.telemetry_d3.set_text(nv_status)
+
+        if nv_status == "suspended":
+            # Do not probe the GPU while it sleeps: nvidia-smi would wake it.
+            gpu = "NVIDIA suspended in D3cold — 0 W"
+        elif shutil.which("nvidia-smi"):
+            r = sh(["nvidia-smi", "--query-gpu=name,memory.used,memory.total",
+                    "--format=csv,noheader,nounits"], timeout=2)
+            if r.returncode == 0 and r.stdout.strip():
+                gpu = r.stdout.strip().splitlines()[0]
+        self.telemetry_gpu.set_text(gpu)
+
+    # -------------------------------------------------------- performance
+    def build_performance(self, page, box):
+        prof = ""
+        r = sh(["powerprofilesctl", "get"], timeout=2)
+        if r.returncode == 0:
+            prof = r.stdout.strip()
+        self.add_combo(
+            box, page, "Power Profile", "power-profiles-daemon CPU/GPU policy.",
+            "power profile performance balanced saver ppd",
+            [("performance", "Performance"), ("balanced", "Balanced"), ("power-saver", "Power Saver")],
+            prof, self.set_profile)
+
+        turbo = False
+        if os.path.exists("/sys/devices/system/cpu/cpufreq/boost"):
+            turbo = read("/sys/devices/system/cpu/cpufreq/boost") == "1"
+        elif os.path.exists("/sys/devices/system/cpu/intel_pstate/no_turbo"):
+            turbo = read("/sys/devices/system/cpu/intel_pstate/no_turbo") == "0"
+        self.add_switch(box, page, "CPU Turbo Boost", "Disable on battery for lower temperatures.",
+                        "turbo boost cpufreq intel_pstate", lambda: turbo, self.set_turbo)
+
+        sched = "scx_lavd"
+        for line in read("/etc/default/scx").splitlines():
+            if line.startswith("SCX_SCHEDULER="):
+                sched = line.split("=", 1)[1].strip().strip('"')
+        self.add_combo(
+            box, page, "Scheduler", "scx_lavd = gaming latency; scx_bpfland = desktop throughput.",
+            "scheduler scx lavd bpfland sched_ext",
+            [("scx_lavd", "scx_lavd (gaming)"), ("scx_bpfland", "scx_bpfland (desktop)")],
+            sched, lambda v: v and self.privileged(["kyroos-scx", v]))
+
+        ceiling = read("/etc/kyroos/thermal-ceiling", "86") or "86"
+        self.add_combo(
+            box, page, "Ryzen Thermal Ceiling", "Applied through ryzenadj when available.",
+            "thermal ryzen tctl temperature cool",
+            [("80", "80 °C (cool / quiet)"), ("86", "86 °C (balanced)"), ("90", "90 °C (max)")],
+            ceiling, lambda v: v and self.privileged(["kyroos-thermal", v]))
+
+        self.telemetry_power = self.add_value(box, page, "Current state", "", "governor epp profile", "…")
+        self.refresh_performance()
+
+    def set_profile(self, value):
+        if value:
+            sh(["powerprofilesctl", "set", value], timeout=3)
+
+    def set_turbo(self, state):
+        if os.path.exists("/sys/devices/system/cpu/cpufreq/boost"):
+            path = "/sys/devices/system/cpu/cpufreq/boost"
+            val = "1" if state else "0"
+        elif os.path.exists("/sys/devices/system/cpu/intel_pstate/no_turbo"):
+            path = "/sys/devices/system/cpu/intel_pstate/no_turbo"
+            val = "0" if state else "1"
+        else:
+            return
+        self.privileged(["sh", "-c", f"echo {val} > {path}"])
+
+    def refresh_performance(self):
+        if not hasattr(self, "telemetry_power"):
+            return
+        gov = read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", "?")
+        epp = read("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference", "?")
+        boost = read("/sys/devices/system/cpu/cpufreq/boost", "")
+        self.telemetry_power.set_text(f"gov {gov} · epp {epp}" + (f" · boost {boost}" if boost else ""))
+
+    # ------------------------------------------------------------ display
+    def build_display(self, page, box):
+        r = sh(["hyprctl", "monitors", "-j"], timeout=2)
+        monitors = []
+        if r.returncode == 0:
+            try:
+                monitors = json.loads(r.stdout)
+            except json.JSONDecodeError:
+                monitors = []
+        if not monitors:
+            self.add_value(box, page, "Hyprland not reachable", "Display controls need a running Hyprland session.",
+                           "display monitor resolution refresh", "unavailable")
+        for mon in monitors:
+            name = mon.get("name", "?")
+            modes = mon.get("availableModes") or []
+            if not modes:
+                modes = [f"{mon.get('width')}x{mon.get('height')}@{float(mon.get('refreshRate', 60)):.2f}"]
+            cur = modes[0]
+            for m in modes:
+                if m.startswith(f"{mon.get('width')}x{mon.get('height')}@"):
+                    cur = m
+                    break
+            self.section(box, f"Monitor {name}", page)
+            self.add_combo(box, page, "Mode", "Resolution × refresh rate.",
+                           f"resolution refresh monitor {name}",
+                           [(m, m) for m in modes], cur,
+                           lambda v, n=name, m=mon: self.apply_monitor(
+                               n, v, float(m.get("scale", 1.0)), bool(m.get("vrr", False))))
+            self.add_combo(box, page, "Scale", "Fractional scaling.",
+                           f"scale hidpi {name}",
+                           [("1.0", "100%"), ("1.25", "125%"), ("1.5", "150%"), ("2.0", "200%")],
+                           str(mon.get("scale", 1.0)),
+                           lambda v, n=name, md=cur, m=mon: self.apply_monitor(
+                               n, md, float(v), bool(m.get("vrr", False))))
+            # Replace the scale callback with one that keeps the current mode.
+            self.add_switch(box, page, "Adaptive Sync (VRR)", "Variable refresh rate for games.",
+                            f"vrr adaptive sync {name}",
+                            lambda m=mon: bool(m.get("vrr", False)),
+                            lambda state, m=mon, md=cur: self.apply_monitor(m.get("name"), md, float(m.get("scale", 1.0)), state))
+
+        self.section(box, "Night Light", page)
+        state = read(os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "kyroos-night-temp"), "")
+        value = int(state) if state.isdigit() else 3500
+        self.add_scale(box, page, "Colour temperature", "1000 K warm — 6500 K daylight.",
+                       "night light hyprsunset blue light",
+                       1000, 6500, 100, value, self.set_night)
+        self.add_button(box, page, "Turn Night Light Off", "Remove the blue-light filter.",
+                        "night light off hyprsunset",
+                        lambda: subprocess.Popen(["kyroos-night-toggle", "off"]))
+
+    def apply_monitor(self, name, mode, scale, vrr):
+        if not name or not mode:
+            return
+        v = 1 if vrr else 0
+        rule = f"{name},{mode},auto,{scale},transform,0,vrr,{v}"
+        sh(["hyprctl", "keyword", "monitor", rule], timeout=3)
+
+    def set_night(self, kelvin):
+        if self._night_timer:
+            GLib.source_remove(self._night_timer)
+        self._night_timer = GLib.timeout_add(
+            350, lambda: (subprocess.Popen(["kyroos-night-toggle", "--set", str(kelvin)]), False)[1])
+
+    # -------------------------------------------------------------- audio
+    def build_audio(self, page, box):
+        self.section(box, "Audio", page)
+        self.add_button(box, page, "Volume Control", "Per-application mixer (pavucontrol).",
+                        "audio volume mixer", lambda: subprocess.Popen(["pavucontrol"]))
+        muted = "MUTED" in sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], timeout=2).stdout
+        self.add_switch(box, page, "Mute Output", "Default sink mute.",
+                        "mute audio sink", lambda: muted,
+                        lambda state: sh(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@",
+                                          "0" if state else "1"], timeout=2))
+
+        self.section(box, "Network", page)
+        self.add_button(box, page, "Network Connections", "Wi-Fi and wired profiles (nm-connection-editor).",
+                        "wifi network nm connection", lambda: subprocess.Popen(["nm-connection-editor"]))
+        wifi_on = "enabled" in sh(["nmcli", "radio", "wifi"], timeout=2).stdout
+        self.add_switch(box, page, "Wi-Fi Radio", "Toggle the wireless radio.",
+                        "wifi radio nmcli", lambda: wifi_on,
+                        lambda state: sh(["nmcli", "radio", "wifi", "on" if state else "off"], timeout=3))
+
+        self.section(box, "Bluetooth", page)
+        self.add_button(box, page, "Bluetooth Manager", "Pair and connect devices (blueman).",
+                        "bluetooth pair blueman", lambda: subprocess.Popen(["blueman-manager"]))
+        bt_on = "Powered: yes" in sh(["bluetoothctl", "show"], timeout=2).stdout
+        self.add_switch(box, page, "Bluetooth Power", "Radio on/off.",
+                        "bluetooth power", lambda: bt_on,
+                        lambda state: sh(["bluetoothctl", "power", "on" if state else "off"], timeout=3))
+
+    # ------------------------------------------------------------ desktop
+    def build_desktop(self, page, box):
+        blur, anim, shadow = self.read_desktop_flags()
+        self.add_switch(box, page, "Blur", "Compositor background blur.",
+                        "blur decoration", lambda: blur, lambda s: self.write_desktop(blur=s))
+        self.add_switch(box, page, "Shadows", "Window shadows.",
+                        "shadow decoration", lambda: shadow, lambda s: self.write_desktop(shadow=s))
+        self.add_switch(box, page, "Animations", "Window and workspace animations.",
+                        "animations", lambda: anim, lambda s: self.write_desktop(anim=s))
+        dock = read(DOCK_FLAG, "1") != "0"
+        self.add_switch(box, page, "Dock Auto-Hide", "Hide the dock until the pointer reaches the edge.",
+                        "dock autohide nwg-dock", lambda: dock, self.set_dock)
+
+        self.add_button(box, page, "Change Wallpaper", "Pick an image and apply it with swaybg.",
+                        "wallpaper background image",
+                        self.pick_wallpaper)
+        self.add_button(box, page, "Reset Visual Overrides", "Return to the hardware tier profile.",
+                        "reset blur shadow animations",
+                        self.reset_desktop)
+
+        self.section(box, "Keybinds", page)
+        binds = [
+            ("Win", "App drawer + dock"), ("Win + 1..9", "Workspaces"),
+            ("Win + Shift + 1..9", "Move window"), ("Win + Q / Enter", "Terminal"),
+            ("Win + B", "LibreWolf"), ("Win + E", "Files"), ("Win + I", "Settings"),
+            ("Win + C", "Close"), ("Win + F", "Fullscreen"), ("Win + V", "Float"),
+            ("Print", "Area screenshot"), ("Win + Shift + V", "Clipboard history"),
+            ("Alt + R", "MangoHud overlay"), ("Win + Drag", "Move / resize"),
+        ]
+        for keys, desc in binds:
+            hb = self.row_box(keys, desc)
+            self.add_row(box, page, f"keybind {keys} {desc}", hb)
+
+    def read_desktop_flags(self):
+        text = read(HYPR_OVERRIDES, "")
+        def flag(key, default):
+            m = re.search(rf"{key}\s*\{{\s*enabled\s*=\s*(true|false)", text)
+            return default if not m else m.group(1) == "true"
+        return flag("blur", True), flag("animations", True), flag("shadow", True)
+
+    def write_desktop(self, blur=None, anim=None, shadow=None):
+        b, a, s = self.read_desktop_flags()
+        b = b if blur is None else blur
+        a = a if anim is None else anim
+        s = s if shadow is None else shadow
+        text = (
+            "# Written by KyroOS Settings. Sourced after hw-profile.conf.\n"
+            "decoration {\n"
+            f"    blur {{ enabled = {'true' if b else 'false'} }}\n"
+            f"    shadow {{ enabled = {'true' if s else 'false'} }}\n"
+            "}\n"
+            f"animations {{ enabled = {'true' if a else 'false'} }}\n"
+        )
+        write(HYPR_OVERRIDES, text)
+        sh(["hyprctl", "reload"], timeout=3)
+
+    def set_dock(self, state):
+        write(DOCK_FLAG, "1" if state else "0")
+        sh(["pkill", "-f", "nwg-dock-hyprland"], timeout=2)
+        sh(["hyprctl", "dispatch", "exec", "kyroos-dock"], timeout=2)
+
+    def reset_desktop(self):
+        try:
+            os.unlink(HYPR_OVERRIDES)
+        except OSError:
+            pass
+        sh(["hyprctl", "reload"], timeout=3)
+        self.ok("Visual overrides removed; the hardware tier profile is active again.")
+
+    def pick_wallpaper(self):
+        dlg = Gtk.FileChooserDialog(title="Choose wallpaper", parent=self.win,
+                                    action=Gtk.FileChooserAction.OPEN)
+        dlg.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Use", Gtk.ResponseType.ACCEPT)
+        f = Gtk.FileFilter()
+        f.set_name("Images")
+        f.add_mime_type("image/png")
+        f.add_mime_type("image/jpeg")
+        dlg.add_filter(f)
+        if dlg.run() == Gtk.ResponseType.ACCEPT:
+            src = dlg.get_filename()
+            if src:
+                dst = os.path.join(HOME, ".local", "share", "kyroos", "wallpaper")
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copyfile(src, dst)
+                sh(["pkill", "-x", "swaybg"], timeout=2)
+                sh(["hyprctl", "dispatch", "exec", f"swaybg -i {dst} -m fill"], timeout=3)
+        dlg.destroy()
+
+    # ---------------------------------------------------------- snapshots
+    def build_snapshots(self, page, box):
+        self.snap_list = Gtk.ListBox()
+        self.snap_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.snap_list.connect("row-selected", self.on_snap_selected)
+        sw = Gtk.ScrolledWindow()
+        sw.set_min_content_height(210)
+        sw.add(self.snap_list)
+        self.add_row(box, page, "snapshot list btrfs limine", sw)
+
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        create = Gtk.Button(label="Create Restore Point")
+        create.get_style_context().add_class("suggested-action")
+        create.connect("clicked", lambda *_: self.snap_create())
+        sync = Gtk.Button(label="Sync Limine")
+        sync.connect("clicked", lambda *_: self.snap_sync())
+        restore = Gtk.Button(label="Restore Selected")
+        restore.connect("clicked", lambda *_: self.snap_restore())
+        actions.pack_start(create, False, False, 0)
+        actions.pack_start(sync, False, False, 0)
+        actions.pack_start(restore, False, False, 0)
+        self.add_row(box, page, "create sync restore snapshot", actions)
+
+        note = Gtk.Label()
+        note.set_line_wrap(True)
+        note.get_style_context().add_class("dim")
+        note.set_text("Snapshots are only available on an installed Btrfs system with Snapper. "
+                      "limine-snapper-sync adds each snapshot to the Limine boot menu, so you can "
+                      "boot a snapshot even if the desktop will not start.")
+        self.add_row(box, page, "snapshot help limine recovery", note)
+        self.refresh_snapshots()
+
+    def snap_cmd(self, args):
+        # Prefer passwordless sudo; fall back to a terminal when interaction is needed.
+        r = sh(["sudo", "-n"] + args, timeout=8)
+        if r.returncode == 0:
+            return r
+        r = sh(args, timeout=8)
+        if r.returncode == 0:
+            return r
+        return r
+
+    def refresh_snapshots(self):
+        for child in self.snap_list.get_children():
+            self.snap_list.remove(child)
+        self._snap_rows = {}
+        r = self.snap_cmd(["snapper", "--csvout", "list"])
+        if r.returncode != 0 or not r.stdout.strip():
+            row = Gtk.ListBoxRow()
+            lab = Gtk.Label(label="Snapper is not configured on this system (or needs administrator access).")
+            lab.set_xalign(0)
+            lab.get_style_context().add_class("dim")
+            row.add(lab)
+            self.snap_list.add(row)
+            self.snap_list.show_all()
+            return
+        reader = csv.DictReader(io.StringIO(r.stdout))
+        for rec in reader:
+            num = (rec.get("num") or rec.get("number") or "").strip()
+            if not num or not num.isdigit():
+                continue
+            desc = (rec.get("description") or "").strip()
+            date = (rec.get("date") or "").strip()
+            typ = (rec.get("type") or "").strip()
+            row = Gtk.ListBoxRow()
+            lab = Gtk.Label(label=f"{num:>3}  {date}  {typ:<5}  {desc}")
+            lab.set_xalign(0)
+            row.add(lab)
+            self.snap_list.add(row)
+            self._snap_rows[num] = row
+        self.snap_list.show_all()
+
+    def on_snap_selected(self, _lb, row):
+        self._snap_selected = None
+        if row is None:
+            return
+        for num, candidate in self._snap_rows.items():
+            if candidate is row:
+                self._snap_selected = num
+                break
+
+    def snap_create(self):
+        r = self.snap_cmd(["snapper", "create", "-d", "KyroOS restore point"])
+        if r.returncode != 0:
+            self.terminal(["sudo", "snapper", "create", "-d", "KyroOS restore point"], "Create snapshot")
+        else:
+            self.snap_cmd(["limine-snapper-sync"])
+        GLib.timeout_add(1200, lambda: (self.refresh_snapshots(), False)[1])
+
+    def snap_sync(self):
+        r = self.snap_cmd(["limine-snapper-sync"])
+        if r.returncode != 0:
+            self.terminal(["sudo", "limine-snapper-sync"], "Limine snapshot sync")
+        else:
+            self.ok("Limine snapshot entries synced.")
+
+    def snap_restore(self):
+        if not self._snap_selected:
+            self.ok("Select a snapshot first.")
+            return
+        self.terminal(["sudo", "limine-snapper-restore"], "Restore snapshot")
+
+    # ------------------------------------------------------------ updates
+    def build_updates(self, page, box):
+        self.section(box, "Maintenance", page)
+        self.add_button(box, page, "Fast System Update", "Rank CachyOS mirrors, refresh pkgfile, paru -Syu.",
+                        "update upgrade paru mirrors", lambda: self.terminal(["sudo", "fast-update"], "System update"))
+        self.add_button(box, page, "Rank Fastest Mirrors", "Run cachyos-rate-mirrors now.",
+                        "mirror rank speed", lambda: self.terminal(["sudo", "cachyos-rate-mirrors"], "Mirror ranking"))
+        self.add_button(box, page, "Native Kernel Build", "linux-cachyos with -march=native and thin LTO.",
+                        "kernel native march lto compile", lambda: self.terminal(
+                            ["sudo", "post-install-native", "--kernel"], "Native kernel"))
+        self.add_button(box, page, "Ryzen Safe Undervolt", "Curve Optimizer -15, persisted as a service.",
+                        "undervolt ryzen curve optimizer", lambda: self.terminal(
+                            ["sudo", "post-install-native", "--undervolt", "-15"], "Ryzen undervolt"))
+        self.add_button(box, page, "Verify System", "sched_ext, ntsync, D3cold, ZRAM, Vulkan ICDs.",
+                        "verify health check", lambda: self.terminal(
+                            ["post-install-native", "--verify"], "KyroOS verify"))
+
+
+def main():
+    app = Settings()
+    return app.run([sys.argv[0]])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

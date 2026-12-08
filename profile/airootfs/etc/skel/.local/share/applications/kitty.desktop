@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Kitty
+Comment=Fast GPU-accelerated terminal
+Exec=kitty --class kitty
+Icon=kitty
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupWMClass=kitty

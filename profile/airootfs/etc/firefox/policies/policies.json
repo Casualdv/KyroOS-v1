@@ -1,0 +1,10 @@
+{
+  "policies": {
+    "Preferences": {
+      "media.ffmpeg.vaapi.enabled": true,
+      "media.hardware-video-decoding.enabled": true,
+      "gfx.webrender.all": true,
+      "widget.wayland-dmabuf-vaapi.enabled": true
+    }
+  }
+}

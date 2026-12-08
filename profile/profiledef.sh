@@ -72,20 +72,40 @@ file_permissions=(
   # 644/755, and gpg refuses to use a homedir that is not 0700, so this entry
   # is load-bearing: without it the in-image keyring is unusable.
   ["/etc/pacman.d/gnupg"]="0:0:700"
-  # /home/live is intentionally absent here: mkarchiso creates it from the UID
-  # 1000 entry in airootfs/etc/passwd, copies /etc/skel into it and chowns it
-  # recursively (mode 0750). Declaring it here would only emit a "does not
-  # exist" warning, because file_permissions runs before that step.
+
+  # The live home is pre-populated (not just /etc/skel) so a display manager
+  # that creates the home before copying skel cannot leave Hyprland without a
+  # config. customize_airootfs.sh re-applies this recursively.
+  ["/home/live"]="1000:1000:750"
+  ["/home/live/.config"]="1000:1000:755"
 
   ["/usr/local/bin/kyroos-hw-tune"]="0:0:755"
+  ["/usr/local/bin/kyroos-power-profile"]="0:0:755"
+  ["/usr/local/bin/kyroos-welcome"]="0:0:755"
+  ["/usr/local/bin/kyroos-settings"]="0:0:755"
+  ["/usr/local/bin/kyroos-browser"]="0:0:755"
+  ["/usr/local/bin/kyroos-btop"]="0:0:755"
+  ["/usr/local/bin/kyroos-clipboard"]="0:0:755"
+  ["/usr/local/bin/kyroos-cpu-status"]="0:0:755"
+  ["/usr/local/bin/kyroos-dock"]="0:0:755"
+  ["/usr/local/bin/kyroos-fullscreen-watch"]="0:0:755"
+  ["/usr/local/bin/kyroos-gpumode"]="0:0:755"
+  ["/usr/local/bin/kyroos-gpu-mode"]="0:0:755"
+  ["/usr/local/bin/kyroos-gpu-status"]="0:0:755"
+  ["/usr/local/bin/kyroos-install-express"]="0:0:755"
+  ["/usr/local/bin/kyroos-limine-theme"]="0:0:755"
+  ["/usr/local/bin/kyroos-night-status"]="0:0:755"
+  ["/usr/local/bin/kyroos-night-toggle"]="0:0:755"
+  ["/usr/local/bin/kyroos-power-menu"]="0:0:755"
+  ["/usr/local/bin/kyroos-scx"]="0:0:755"
+  ["/usr/local/bin/kyroos-thermal"]="0:0:755"
+  ["/usr/local/bin/kyroos-toggle-launcher"]="0:0:755"
   ["/usr/local/bin/start-hyprland-smart"]="0:0:755"
   ["/usr/local/bin/ryzen-thermal-boost"]="0:0:755"
   ["/usr/local/bin/gamemode-hypr-hook"]="0:0:755"
   ["/usr/local/bin/fast-update"]="0:0:755"
   ["/usr/local/bin/post-install-native"]="0:0:755"
   ["/usr/local/bin/install-kyroos"]="0:0:755"
-  ["/usr/local/bin/kyroos-power-profile"]="0:0:755"
-  ["/usr/local/bin/kyroos-welcome"]="0:0:755"
 
   ["/root/customize_airootfs.sh"]="0:0:755"
 )

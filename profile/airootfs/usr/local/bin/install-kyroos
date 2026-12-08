@@ -1,67 +1,116 @@
-#!/usr/bin/env bash
-# KyroOS — installer launcher (archinstall).
-#
-# Why archinstall and not Calamares:
-#   The only Calamares packages in the CachyOS repos are cachyos-calamares-qt6-*
-#   and they are bound to CachyOS's own ISO layout, branding, module list and
-#   netinstall. Dropping one into a foreign ISO yields a wizard that starts and
-#   then fails at the partitioning module. archinstall is upstream-supported,
-#   schema-driven and actually works from an Arch ISO.
-#
-# This wrapper exists so the desktop launcher, the TTY and the docs all point at
-# one entry point that does the pre-flight checks people forget.
+#!/usr/bin/env python3
+# KyroOS — install chooser. Two paths: a bounded express install and the full
+# archinstall TUI. The actual disk operations happen in a terminal with an
+# explicit confirmation, never silently from this window.
 
-set -uo pipefail
+import subprocess
+import sys
 
-log()  { printf '\033[1;35m::\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m!!\033[0m %s\n' "$*"; }
+import gi
 
-if [[ ${EUID:-1000} -ne 0 ]]; then
-    if command -v sudo >/dev/null 2>&1; then
-        exec sudo --preserve-env=TERM "$0" "$@"
-    fi
-    warn "archinstall needs root"
-    exit 1
-fi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, Gio, Gtk  # noqa: E402
 
-# The target system needs the CachyOS key to install our packages later. The
-# live environment already has it; archinstall copies pacman.conf but runs its
-# own pacman-key --init in the target, so make the key discoverable.
-if ! pacman-key --list-keys F3B607488DB35A47 >/dev/null 2>&1; then
-    log "importing CachyOS signing key"
-    pacman-key --recv-keys F3B607488DB35A47 >/dev/null 2>&1 || warn "key import failed (network?)"
-    pacman-key --lsign-key F3B607488DB35A47 >/dev/null 2>&1 || true
-fi
+APP_ID = "org.kyroos.Install"
 
-# Make sure the mirrorlist is fresh: archinstall will reuse /etc/pacman.d/*
-# inside the new system.
-log "ranking mirrors before install"
-cachyos-rate-mirrors >/dev/null 2>&1 || warn "mirror ranking skipped"
+CSS = b"""
+window { background: #08090c; color: #e2e8f0; }
+.title { font-size: 26px; font-weight: 700; }
+.dim { color: #8a8f9c; }
+.card { background: #12141a; border: 1px solid #1e222d; border-radius: 12px; padding: 18px; }
+.warn { background: #1a1510; border: 1px solid #7a5a1e; border-radius: 10px; padding: 12px; color: #f2d17a; }
+button { background: #12141a; color: #e2e8f0; border: 1px solid #1e222d; border-radius: 10px; padding: 14px; }
+button:hover { background: #1e222d; }
+button.suggested-action { background: #7dd3fc; color: #08090c; font-weight: 700; }
+"""
 
-cat <<'EOT'
---------------------------------------------------------------------
- KyroOS install notes
---------------------------------------------------------------------
- Recommended layout (in archinstall's Disk configuration):
 
-   filesystem : btrfs
-   mount opts : noatime,compress=zstd:1,ssd,discard=async
+class Installer(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
 
-   * noatime        - no write on every read; measurable on laptop SSDs
-   * compress=zstd:1- cheap compression, big win on game libraries
-   * discard=async  - batches TRIM instead of stalling on every delete
+    def do_activate(self):
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
- Keep the "linux-cachyos" kernel option if archinstall offers it;
- otherwise pick linux and run post-install-native --kernel afterwards.
+        win = Gtk.ApplicationWindow(application=self, title="Install KyroOS")
+        win.set_default_size(720, 520)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        box.set_border_width(28)
 
- IMPORTANT: enable [multilib] in archinstall's "Additional repositories"
- step. Steam, Wine and the 32-bit NVIDIA/Mesa drivers live there; without
- it the installed system cannot run games even though the live ISO can.
+        title = Gtk.Label(label="Install KyroOS")
+        title.get_style_context().add_class("title")
+        title.set_xalign(0)
+        box.pack_start(title, False, False, 0)
 
- After the first boot of the installed system:
-   sudo post-install-native --verify
-   sudo post-install-native --undervolt -15   # AMD laptops
---------------------------------------------------------------------
-EOT
+        sub = Gtk.Label()
+        sub.set_line_wrap(True)
+        sub.set_xalign(0)
+        sub.set_text(
+            "Express uses Btrfs (noatime, compress=zstd:1, ssd, discard=async), "
+            "linux-cachyos, scx_lavd, Snapper and Limine with bootable snapshots. "
+            "It asks for the disk, username, password and timezone, and adds a "
+            "Windows entry when os-prober finds one.")
+        sub.get_style_context().add_class("dim")
+        box.pack_start(sub, False, False, 0)
 
-exec archinstall "$@"
+        warn = Gtk.Label()
+        warn.set_line_wrap(True)
+        warn.set_text("This erases the selected disk. The live session is untouched until "
+                      "you type ERASE inside the installer terminal.")
+        warn.get_style_context().add_class("warn")
+        box.pack_start(warn, False, False, 0)
+
+        express = Gtk.Button()
+        eb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        et = Gtk.Label(label="Express Gaming Install  (recommended)")
+        et.set_xalign(0)
+        es = Gtk.Label(label="Btrfs · Limine · snapshots · Windows dual-boot detection")
+        es.set_xalign(0)
+        es.get_style_context().add_class("dim")
+        eb.pack_start(et, False, False, 0)
+        eb.pack_start(es, False, False, 0)
+        express.add(eb)
+        express.get_style_context().add_class("suggested-action")
+        express.connect("clicked", lambda *_: self.launch(["sudo", "kyroos-install-express"],
+                                                          "KyroOS express install"))
+        box.pack_start(express, False, False, 0)
+
+        custom = Gtk.Button()
+        cb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        ct = Gtk.Label(label="Custom Advanced Install")
+        ct.set_xalign(0)
+        cs = Gtk.Label(label="Full archinstall TUI — manual partitions and packages")
+        cs.set_xalign(0)
+        cs.get_style_context().add_class("dim")
+        cb.pack_start(ct, False, False, 0)
+        cb.pack_start(cs, False, False, 0)
+        custom.add(cb)
+        custom.connect("clicked", lambda *_: self.launch(["sudo", "archinstall"],
+                                                           "archinstall"))
+        box.pack_start(custom, False, False, 0)
+
+        note = Gtk.Label()
+        note.set_line_wrap(True)
+        note.set_xalign(0)
+        note.set_text("No installer will start without an explicit confirmation. "
+                      "The live ISO runs entirely in RAM; removing the USB returns you to Windows.")
+        note.get_style_context().add_class("dim")
+        box.pack_end(note, False, False, 0)
+
+        win.add(box)
+        win.show_all()
+        self.add_window(win)
+
+    def launch(self, argv, title):
+        subprocess.Popen(["kitty", "--class", "org.kyroos.Install", "-T", title, "-e"] + argv)
+
+
+def main():
+    return Installer().run([sys.argv[0]])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

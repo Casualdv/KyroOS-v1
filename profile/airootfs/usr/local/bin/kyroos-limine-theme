@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# KyroOS — apply the pitch-black palette to Limine's boot menu.
+# Safe to re-run after limine-update regenerates /boot/limine.conf.
+set -uo pipefail
+conf="${1:-/boot/limine.conf}"
+[[ -f "$conf" ]] || { echo "no $conf (Limine is not installed here)" >&2; exit 0; }
+if [[ ${EUID:-1000} -ne 0 ]]; then exec sudo -- "$0" "$@"; fi
+grep -q '^term_background:' "$conf" && exit 0
+
+tmp="$(mktemp)"
+{
+    printf '# KyroOS palette\n'
+    printf 'term_background: 050507\n'
+    printf 'term_foreground: e2e8f0\n'
+    printf 'term_background_bright: 12141a\n'
+    printf 'term_foreground_bright: 7dd3fc\n\n'
+    cat "$conf"
+} >"$tmp"
+cat "$tmp" >"$conf"
+rm -f "$tmp"
+echo "Limine palette applied to $conf"

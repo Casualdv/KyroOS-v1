@@ -39,10 +39,11 @@ case "$MODE" in
         hyprctl keyword misc:vfr true >/dev/null 2>&1 || true
         log "decorations disabled for gameplay"
 
-        # NVIDIA: force maximum clocks for the duration of the session.
+        # NVIDIA: force maximum clocks for the duration of the session, but
+        # release persistence mode afterwards unless the user chose dgpu.
         if command -v nvidia-smi >/dev/null 2>&1; then
             nvidia-smi -pm 1 >/dev/null 2>&1 || true
-            log "nvidia persistence mode on"
+            log "nvidia persistence mode on for gameplay"
         fi
         ;;
 
@@ -68,6 +69,12 @@ case "$MODE" in
             1) /usr/local/bin/kyroos-power-profile ac >/dev/null 2>&1 || true ;;
             0) /usr/local/bin/kyroos-power-profile battery >/dev/null 2>&1 || true ;;
         esac
+
+        # Release GPU persistence mode so D3cold idle returns after the game.
+        if command -v nvidia-smi >/dev/null 2>&1; then
+            GPU_MODE="$(cat /etc/kyroos/gpu-mode 2>/dev/null || echo hybrid)"
+            [[ "$GPU_MODE" != "dgpu" ]] && nvidia-smi -pm 0 >/dev/null 2>&1 || true
+        fi
         ;;
     *)
         log "usage: ${0##*/} {start|end}"

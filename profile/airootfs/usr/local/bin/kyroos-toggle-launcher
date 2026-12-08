@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# KyroOS — Super alone: app drawer, plus reveal the bar and dock.
+set -uo pipefail
+
+RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+FLAG="$RUNTIME/kyroos-bar-hidden"
+
+# Pressing Super while fuzzel is open closes it (toggle).
+if pgrep -x fuzzel >/dev/null 2>&1; then
+    pkill -x fuzzel 2>/dev/null || true
+    exit 0
+fi
+
+# If the fullscreen watcher hid the bar, bring it back.
+if [[ -e "$FLAG" ]]; then
+    pkill -USR1 -x waybar 2>/dev/null || true
+    rm -f "$FLAG"
+fi
+
+# Show the auto-hiding dock (SIGRTMIN+2 is documented by nwg-dock).
+pkill -RTMIN+2 -f 'nwg-dock-hyprland' 2>/dev/null || true
+
+exec fuzzel

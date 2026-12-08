@@ -1,17 +1,17 @@
 [Unit]
 Description=KyroOS Ryzen mobile thermal and power envelope
 # After hw-tune because it wants the detected tier and AC state.
-After=multi-user.target kyroos-hw-tune.service
+After=kyroos-hw-tune.service
 # ryzenadj is AUR-only; the script also exits 0 when it is missing, but this
 # avoids a failed-looking unit on Intel machines entirely.
 ConditionPathExists=/proc/cpuinfo
 
 [Service]
 Type=oneshot
-RemainAfterExit=yes
+RemainAfterExit=no
 ExecStart=/usr/local/bin/ryzen-thermal-boost
-# A timeout here means the SMU is wedged; do not block the boot on it.
-TimeoutStartSec=15
+# A timeout here means the SMU is wedged; never block the boot on it.
+TimeoutStartSec=5s
 
 [Install]
 WantedBy=multi-user.target

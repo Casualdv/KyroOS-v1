@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# KyroOS — switch the sched_ext scheduler.
+set -uo pipefail
+sched="${1:-}"
+case "$sched" in
+    scx_lavd|scx_bpfland) ;;
+    *) echo "usage: kyroos-scx {scx_lavd|scx_bpfland}" >&2; exit 2 ;;
+esac
+if [[ ${EUID:-1000} -ne 0 ]]; then exec sudo -- "$0" "$sched"; fi
+
+if [[ -f /etc/default/scx ]]; then
+    sed -i "s/^SCX_SCHEDULER=.*/SCX_SCHEDULER=${sched}/" /etc/default/scx
+    if [[ "$sched" == "scx_lavd" ]]; then
+        FLAGS='--autopower'
+    else
+        FLAGS=''
+    fi
+    if grep -q '^SCX_FLAGS=' /etc/default/scx; then
+        sed -i "s/^SCX_FLAGS=.*/SCX_FLAGS=\"${FLAGS}\"/" /etc/default/scx
+    else
+        printf 'SCX_FLAGS="%s"\n' "$FLAGS" >>/etc/default/scx
+    fi
+else
+    FLAGS='--autopower'
+    [[ "$sched" == "scx_lavd" ]] || FLAGS=''
+    printf 'SCX_SCHEDULER=%s\nSCX_FLAGS="%s"\n' "$sched" "$FLAGS" >/etc/default/scx
+fi
+
+systemctl restart scx.service >/dev/null 2>&1 \
+    && echo "scx scheduler set to ${sched}" \
+    || echo "scx.service restart failed; choice saved for next boot"

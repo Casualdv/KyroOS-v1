@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# KyroOS — GPU mode pill for Waybar.
+set -uo pipefail
+
+mode="$(cat /etc/kyroos/gpu-mode 2>/dev/null || echo hybrid)"
+case "$mode" in
+    dgpu)   label="DGPU" ;;
+    igpu)   label="IGPU" ;;
+    *)      mode="hybrid"; label="HYBRID" ;;
+esac
+
+rt="no NVIDIA"
+for dev in /sys/bus/pci/devices/*; do
+    [[ -r "$dev/vendor" ]] || continue
+    [[ "$(cat "$dev/vendor" 2>/dev/null)" == "0x10de" ]] || continue
+    rt="$(cat "$dev/power/runtime_status" 2>/dev/null || echo unknown)"
+    break
+done
+
+printf '{"text":"%s","tooltip":"GPU mode: %s\\nNVIDIA runtime: %s","class":"%s"}\n' \
+    "$label" "$mode" "$rt" "$mode"

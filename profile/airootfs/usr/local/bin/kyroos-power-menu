@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# KyroOS — power menu in fuzzel.
+set -uo pipefail
+
+choice="$(printf '%s\n' 'Lock' 'Sleep' 'Reboot' 'Shutdown' \
+    | fuzzel --dmenu --prompt 'Power ❯ ' --lines 4)" || exit 0
+[[ -n "$choice" ]] || exit 0
+
+case "$choice" in
+    Lock)     exec hyprlock ;;
+    Sleep)    exec systemctl suspend ;;
+    Reboot)   exec systemctl reboot ;;
+    Shutdown) exec systemctl poweroff ;;
+esac

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Install KyroOS
+Comment=Express gaming install or custom archinstall
+Exec=install-kyroos
+Icon=system-software-install
+Terminal=false
+Categories=System;
+Keywords=install;setup;archinstall;limine;btrfs;
+StartupWMClass=org.kyroos.Install

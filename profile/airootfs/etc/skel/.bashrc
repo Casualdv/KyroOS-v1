@@ -28,6 +28,9 @@ alias search='paru -Ss'
 alias orphans='paru -Qdtq'
 alias hw='cat /run/kyroos/hw.env 2>/dev/null'
 alias tune='sudo post-install-native'
+alias settings='kyroos-settings'
+alias welcome='kyroos-welcome'
+alias power='kyroos-power-menu'
 
 # Modern CLI replacements (installed: eza, bat, fd, ripgrep, fzf).
 if command -v eza >/dev/null 2>&1; then

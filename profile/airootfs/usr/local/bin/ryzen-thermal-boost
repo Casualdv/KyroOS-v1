@@ -110,6 +110,20 @@ case "$MODE" in
         ;;
 esac
 
+# KyroOS Settings ceiling (80/86/90). Battery always stays at or below 80.
+if [[ -r /etc/kyroos/thermal-ceiling ]]; then
+    CEILING="$(tr -dc '0-9' </etc/kyroos/thermal-ceiling 2>/dev/null || true)"
+    case "$CEILING" in
+        80|86|90)
+            if [[ "$MODE" == "battery" ]] && (( CEILING > 80 )); then
+                CEILING=80
+            fi
+            TCTL="$CEILING"
+            log "settings ceiling: tctl<=${TCTL}C"
+            ;;
+    esac
+fi
+
 ARGS=(
     "--stapm-limit=${STAPM}"
     "--fast-limit=${FAST}"

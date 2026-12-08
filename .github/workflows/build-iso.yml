@@ -36,7 +36,7 @@ jobs:
           pacman-key --populate archlinux
           pacman -Syu --noconfirm --needed \
             archiso arch-install-scripts squashfs-tools libisoburn \
-            dosfstools mtools syslinux git curl rsync openssl gnupg base-devel sudo which
+            dosfstools mtools syslinux git curl rsync openssl gnupg base-devel sudo which python
 
       - name: Import CachyOS signing key (isolated keyring is built by build.sh)
         run: |
@@ -48,6 +48,25 @@ jobs:
             pacman-key --keyserver "$ks" --recv-keys F3B607488DB35A47 && break || true
           done
           pacman-key --lsign-key F3B607488DB35A47 || true
+
+      - name: Validate scripts
+        run: |
+          for f in build.sh test-qemu.sh tools/*.sh \
+                   profile/airootfs/root/customize_airootfs.sh \
+                   profile/airootfs/usr/local/bin/*; do
+            case "$f" in
+              *kyroos-welcome|*kyroos-settings|*kyroos-fullscreen-watch|*install-kyroos) continue ;;
+              *.py) continue ;;
+            esac
+            bash -n "$f"
+          done
+          python -m py_compile \
+            profile/airootfs/usr/local/bin/kyroos-welcome \
+            profile/airootfs/usr/local/bin/kyroos-settings \
+            profile/airootfs/usr/local/bin/kyroos-fullscreen-watch \
+            profile/airootfs/usr/local/bin/install-kyroos
+          find profile/airootfs/usr/local/bin -name __pycache__ -type d -exec rm -rf {} +
+          echo "syntax ok"
 
       - name: Build ISO
         env:

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# KyroOS — night-light state for Waybar.
+set -uo pipefail
+STATE="${XDG_RUNTIME_DIR:-/tmp}/kyroos-night-temp"
+if [[ -s "$STATE" ]]; then
+    k="$(cat "$STATE")"
+    printf '{"text":"☀","tooltip":"Night light %s K","class":"active"}\n' "$k"
+else
+    printf '{"text":"☾","tooltip":"Night light off","class":""}\n'
+fi

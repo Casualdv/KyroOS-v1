@@ -1,0 +1,133 @@
+{
+  "layer": "top",
+  "position": "top",
+  "height": 30,
+  "spacing": 6,
+  "margin-top": 4,
+  "margin-left": 8,
+  "margin-right": 8,
+
+  "modules-left": ["custom/kyroos", "hyprland/workspaces", "hyprland/window"],
+  "modules-center": ["clock"],
+  "modules-right": [
+    "custom/cpu", "custom/gpu", "memory", "custom/gpumode", "custom/night",
+    "custom/clipboard", "pulseaudio", "network", "bluetooth", "battery",
+    "custom/settings", "custom/power", "tray"
+  ],
+
+  "custom/kyroos": {
+    "format": "  KYROOS",
+    "tooltip": false,
+    "on-click": "fuzzel"
+  },
+
+  "hyprland/workspaces": {
+    "format": "{icon}",
+    "on-click": "activate",
+    "persistent-workspaces": { "*": 9 },
+    "format-icons": {
+      "default": "",
+      "1": "1", "2": "2", "3": "3", "4": "4", "5": "5",
+      "6": "6", "7": "7", "8": "8", "9": "9"
+    }
+  },
+
+  "hyprland/window": {
+    "max-length": 54,
+    "separate-outputs": true
+  },
+
+  "clock": {
+    "format": "{:%a %d %b  %H:%M}",
+    "tooltip-format": "{calendar}"
+  },
+
+  "custom/cpu": {
+    "exec": "kyroos-cpu-status",
+    "return-type": "json",
+    "interval": 2,
+    "tooltip": true
+  },
+
+  "custom/gpu": {
+    "exec": "kyroos-gpu-status",
+    "return-type": "json",
+    "interval": 3,
+    "tooltip": true
+  },
+
+  "memory": {
+    "format": "RAM {used:0.1f}G",
+    "interval": 5,
+    "tooltip-format": "{used:0.1f}G / {total:0.1f}G"
+  },
+
+  "custom/gpumode": {
+    "exec": "kyroos-gpumode",
+    "return-type": "json",
+    "interval": 5,
+    "tooltip": true,
+    "on-click": "kyroos-settings --page graphics"
+  },
+
+  "custom/night": {
+    "exec": "kyroos-night-status",
+    "return-type": "json",
+    "interval": 10,
+    "tooltip": true,
+    "on-click": "kyroos-night-toggle"
+  },
+
+  "custom/clipboard": {
+    "format": "󰅌",
+    "tooltip": "Clipboard history",
+    "on-click": "kyroos-clipboard"
+  },
+
+  "pulseaudio": {
+    "format": "{icon} {volume}%",
+    "format-muted": "muted",
+    "format-icons": { "default": ["", "", ""] },
+    "on-click": "pavucontrol"
+  },
+
+  "network": {
+    "format-wifi": "wifi {essid}",
+    "format-ethernet": "eth",
+    "format-disconnected": "offline",
+    "tooltip-format-wifi": "{ipaddr}  {signalStrength}%",
+    "on-click": "nm-connection-editor"
+  },
+
+  "bluetooth": {
+    "format": "bt {status}",
+    "format-disabled": "bt off",
+    "format-connected": "bt {device_alias}",
+    "tooltip-format": "{controller_alias}",
+    "on-click": "blueman-manager"
+  },
+
+  "battery": {
+    "states": { "warning": 25, "critical": 10 },
+    "format": "{icon} {capacity}%",
+    "format-charging": "ac {capacity}%",
+    "format-plugged": "ac {capacity}%",
+    "format-icons": ["", "", "", "", ""]
+  },
+
+  "custom/settings": {
+    "format": "󰒓",
+    "tooltip": "KyroOS Settings (Super+I)",
+    "on-click": "kyroos-settings"
+  },
+
+  "custom/power": {
+    "format": "󰐥",
+    "tooltip": "Power menu",
+    "on-click": "kyroos-power-menu"
+  },
+
+  "tray": {
+    "spacing": 8
+  }
+}

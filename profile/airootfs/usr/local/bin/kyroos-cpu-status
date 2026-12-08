@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# KyroOS — CPU usage + package temperature for Waybar (JSON).
+set -uo pipefail
+
+STATE="${XDG_RUNTIME_DIR:-/tmp}/kyroos-cpu.stat"
+read -r _ u n s idle iow irq sirq _ < /proc/stat
+total=$((u + n + s + idle + iow + irq + sirq))
+usage=0
+if [[ -r "$STATE" ]]; then
+    read -r pt pi < "$STATE" || { pt=$total; pi=$idle; }
+    dt=$((total - pt)); di=$((idle - pi))
+    if (( dt > 0 )); then usage=$(( 100 * (dt - di) / dt )); fi
+fi
+printf '%s %s\n' "$total" "$idle" >"$STATE"
+
+temp="--"
+for hw in /sys/class/hwmon/hwmon*; do
+    [[ -r "$hw/name" ]] || continue
+    name="$(cat "$hw/name" 2>/dev/null)"
+    case "$name" in
+        k10temp|coretemp|zenpower)
+            if [[ -r "$hw/temp1_input" ]]; then
+                temp=$(( $(cat "$hw/temp1_input") / 1000 ))
+            fi
+            break
+            ;;
+    esac
+done
+if [[ "$temp" == "--" && -r /sys/class/thermal/thermal_zone0/temp ]]; then
+    temp=$(( $(cat /sys/class/thermal/thermal_zone0/temp) / 1000 ))
+fi
+
+printf '{"text":"CPU %s°C %s%%","tooltip":"CPU %s%%\\nPackage %s°C","class":"cpu"}\n' \
+    "$temp" "$usage" "$usage" "$temp"

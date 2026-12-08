@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# KyroOS — switch GPU presentation mode.
+#
+# Modes:
+#   hybrid  iGPU drives the desktop; dGPU runtime-suspended (D3cold) and used
+#           on demand by PRIME. Default.
+#   dgpu    NVIDIA drives the desktop; maximum FPS, highest idle power.
+#   igpu    NVIDIA is kept asleep and excluded from the session entirely.
+#
+# The DRM device choice is applied by start-hyprland-smart at next login via
+# AQ_DRM_DEVICES, because Hyprland cannot swap its primary GPU live.
+set -uo pipefail
+
+mode="${1:-}"
+case "$mode" in
+    hybrid|dgpu|igpu) ;;
+    *) echo "usage: kyroos-gpu-mode {hybrid|dgpu|igpu}" >&2; exit 2 ;;
+esac
+
+if [[ ${EUID:-1000} -ne 0 ]]; then
+    exec sudo -- "$0" "$mode"
+fi
+
+mkdir -p /etc/kyroos
+printf '%s\n' "$mode" >/etc/kyroos/gpu-mode
+
+nvidia_devs=()
+for dev in /sys/bus/pci/devices/*; do
+    [[ -r "$dev/vendor" ]] || continue
+    [[ "$(cat "$dev/vendor" 2>/dev/null)" == "0x10de" ]] || continue
+    [[ "$(cat "$dev/class" 2>/dev/null)" == 0x03* ]] || continue
+    nvidia_devs+=("$dev")
+done
+
+for dev in "${nvidia_devs[@]}"; do
+    if [[ "$mode" == "dgpu" ]]; then
+        echo on >"$dev/power/control" 2>/dev/null || true
+    else
+        echo auto >"$dev/power/control" 2>/dev/null || true
+    fi
+done
+
+if command -v nvidia-smi >/dev/null 2>&1; then
+    if [[ "$mode" == "dgpu" ]]; then
+        nvidia-smi -pm 1 >/dev/null 2>&1 || true
+    else
+        nvidia-smi -pm 0 >/dev/null 2>&1 || true
+    fi
+fi
+
+# Surface the DRM nodes for the session launcher.
+{
+    for card in /sys/class/drm/card[0-9]*; do
+        [[ -e "$card/device/vendor" ]] || continue
+        vendor="$(cat "$card/device/vendor" 2>/dev/null)"
+        printf '%s %s\n' "$(basename "$card")" "$vendor"
+    done
+} >/run/kyroos-gpu-nodes 2>/dev/null || true
+
+printf 'GPU mode set to %s. Log out and back in to apply the DRM device.\n' "$mode"

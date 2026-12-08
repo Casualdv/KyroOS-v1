@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=KyroOS Gaming Setup
+Comment=First-boot introduction, controls and optional gaming setup
+Exec=kyroos-welcome
+Icon=applications-games
+Terminal=false
+Categories=System;Settings;Game;
+Keywords=welcome;setup;gaming;keybinds;
+StartupWMClass=org.kyroos.Welcome

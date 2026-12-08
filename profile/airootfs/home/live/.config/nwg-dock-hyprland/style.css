@@ -1,0 +1,27 @@
+/* KyroOS — nwg-dock-hyprland */
+window {
+    background: rgba(8, 9, 12, 0.86);
+    border: 1px solid #1e222d;
+    border-radius: 14px;
+    padding: 4px;
+}
+
+button {
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    padding: 4px;
+    margin: 0 2px;
+}
+
+button:hover {
+    background: #1e222d;
+}
+
+button:active {
+    background: #7dd3fc;
+}
+
+image {
+    padding: 2px;
+}

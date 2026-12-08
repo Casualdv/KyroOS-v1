@@ -19,6 +19,14 @@ MESA_SHADER_CACHE_MAX_SIZE=10G
 PROTON_ENABLE_WAYLAND=1
 PROTON_USE_NTSYNC=1
 
+# One Wayland-first environment for GTK, Qt, Firefox, Electron and games.
+GDK_BACKEND=wayland
+QT_QPA_PLATFORM=wayland
+ELECTRON_OZONE_PLATFORM_HINT=wayland
+MOZ_ENABLE_WAYLAND=1
+XCURSOR_THEME=Adwaita
+XCURSOR_SIZE=24
+
 # Force RADV for Vulkan on AMD. Without this, an ICD loader can pick the wrong
 # driver on hybrid Intel+AMD machines.
 AMD_VULKAN_ICD=RADV
