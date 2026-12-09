@@ -34,6 +34,7 @@ label { color: #e2e8f0; }
 .card { background: #12141a; border: 1px solid #1e222d; border-radius: 10px; padding: 14px; }
 .warn { background: #1a1510; border: 1px solid #7a5a1e; border-radius: 10px; padding: 12px; color: #f2d17a; }
 .danger { background: #1f0d0d; border: 1px solid #b91c1c; border-radius: 10px; padding: 12px; color: #fecaca; font-weight: 700; }
+.section { font-size: 12px; font-weight: 700; color: #7dd3fc; }
 .gpu { background: #0d1418; border: 1px solid #1e3a47; border-radius: 10px; padding: 12px; color: #bae6fd; }
 button { background: #12141a; color: #e2e8f0; border: 1px solid #1e222d; border-radius: 8px; padding: 7px 12px; }
 button:hover { background: #1e222d; }
@@ -57,6 +58,8 @@ KEYBINDS = [
     ("Windows", "Win + V", "Toggle floating", "float"),
     ("Windows", "Win + drag", "Move / resize with the mouse", "drag"),
     ("Tools", "Print", "Area screenshot to clipboard", "screenshot"),
+    ("Tools", "Shift + Print", "Screenshot then annotate in swappy", "annotate"),
+    ("Tools", "Win + P", "Pick a colour from the screen", "picker"),
     ("Tools", "Win + Shift + V", "Clipboard history", "clipboard"),
     ("Tools", "Alt + R", "Toggle MangoHud FPS overlay", "mangohud"),
 ]
@@ -69,6 +72,11 @@ GAMING = [
     ("protonup-qt", "ProtonUp-Qt", "One-click Proton-GE and Wine-GE manager", False),
     ("vesktop-bin", "Vesktop", "Lightweight Wayland Discord, hardware screen share", False),
     ("gpu-screen-recorder-gtk", "GPU Screen Recorder", "ShadowPlay-style instant replay", False),
+]
+
+CREATOR = [
+    ("obs-studio", "OBS Studio", "NVENC / VA-API streaming and recording", False),
+    ("libreoffice-fresh", "LibreOffice Fresh", "Writer, Calc, Impress and the rest of the office suite", False),
 ]
 
 CONTROLLERS = [
@@ -171,7 +179,7 @@ class Welcome(Gtk.Application):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         box.set_border_width(28)
 
-        title = Gtk.Label(label="Welcome to KyroOS V1.3.0")
+        title = Gtk.Label(label="Welcome to KyroOS V1.4.0")
         title.get_style_context().add_class("title")
         title.set_halign(Gtk.Align.START)
         box.pack_start(title, False, False, 0)
@@ -181,6 +189,18 @@ class Welcome(Gtk.Application):
         sub.get_style_context().add_class("dim")
         sub.set_halign(Gtk.Align.START)
         box.pack_start(sub, False, False, 0)
+
+        # Network status first: a laptop with no Ethernet must be able to connect
+        # before anything on the next page tries to download.
+        net = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.net_label = Gtk.Label()
+        self.net_label.set_halign(Gtk.Align.START)
+        net.pack_start(self.net_label, False, False, 0)
+        wifi = Gtk.Button(label="Connect to Wi-Fi")
+        wifi.connect("clicked", lambda *_: run_detached(["nm-connection-editor"]))
+        net.pack_end(wifi, False, False, 0)
+        box.pack_start(net, False, False, 0)
+        self.refresh_network()
 
         hw = read_hw()
         gpus = gpu_list()
@@ -206,17 +226,6 @@ class Welcome(Gtk.Application):
         card.get_style_context().add_class("card")
         card.pack_start(grid, False, False, 0)
         box.pack_start(card, False, False, 0)
-
-        # Network status
-        net = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        self.net_label = Gtk.Label()
-        self.net_label.set_halign(Gtk.Align.START)
-        net.pack_start(self.net_label, False, False, 0)
-        wifi = Gtk.Button(label="Connect to Wi-Fi")
-        wifi.connect("clicked", lambda *_: run_detached(["nm-connection-editor"]))
-        net.pack_end(wifi, False, False, 0)
-        box.pack_start(net, False, False, 0)
-        self.refresh_network()
 
         gpu = Gtk.Label()
         gpu.set_line_wrap(True)
@@ -320,6 +329,8 @@ class Welcome(Gtk.Application):
             "workspace": ["hyprctl", "dispatch", "workspace", "2"],
             "movews": ["hyprctl", "dispatch", "movetoworkspace", "2"],
             "screenshot": ["sh", "-c", 'grim -g "$(slurp)" - | wl-copy'],
+            "annotate": ["sh", "-c", 'grim -g "$(slurp)" - | swappy -f -'],
+            "picker": ["hyprpicker", "-a"],
             "mangohud": None,
             "drag": None,
         }
@@ -364,18 +375,30 @@ class Welcome(Gtk.Application):
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
 
-        for pkg, name, desc, default in GAMING + CONTROLLERS:
-            cb = Gtk.CheckButton()
-            cb.set_active(default)
-            cb.set_margin_top(4)
-            lbl = Gtk.Label()
-            lbl.set_markup(f"<b>{GLib.markup_escape_text(name)}</b>  <span foreground='#8a8f9c'>"
-                           f"{GLib.markup_escape_text(desc)}</span>")
-            lbl.set_line_wrap(True)
-            lbl.set_xalign(0)
-            cb.add(lbl)
-            self.checks.append((cb, pkg))
-            box.pack_start(cb, False, False, 0)
+        groups = [
+            ("Gaming launchers and tools", GAMING),
+            ("Creator and study", CREATOR),
+            ("Controllers and peripherals", CONTROLLERS),
+        ]
+        for group, items in groups:
+            head_lbl = Gtk.Label()
+            head_lbl.set_markup(f"<b>{GLib.markup_escape_text(group)}</b>")
+            head_lbl.set_xalign(0)
+            head_lbl.set_margin_top(10)
+            head_lbl.get_style_context().add_class("section")
+            box.pack_start(head_lbl, False, False, 0)
+            for pkg, name, desc, default in items:
+                cb = Gtk.CheckButton()
+                cb.set_active(default)
+                cb.set_margin_top(4)
+                lbl = Gtk.Label()
+                lbl.set_markup(f"<b>{GLib.markup_escape_text(name)}</b>  <span foreground='#8a8f9c'>"
+                               f"{GLib.markup_escape_text(desc)}</span>")
+                lbl.set_line_wrap(True)
+                lbl.set_xalign(0)
+                cb.add(lbl)
+                self.checks.append((cb, pkg))
+                box.pack_start(cb, False, False, 0)
 
         sw.add(box)
         outer.pack_start(sw, True, True, 0)

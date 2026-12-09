@@ -119,12 +119,15 @@ hyprland
 hyprlock
 hypridle
 hyprsunset
+hyprpicker
+swappy
 waybar
 nwg-dock-hyprland
 foot
 kitty
 fuzzel
 mako
+libnotify
 swaybg
 swaylock
 swayidle
@@ -154,6 +157,7 @@ nwg-look
 thunar
 thunar-volman
 gvfs
+gvfs-mtp
 udisks2
 # [SUBST] librewolf-bin -> librewolf
 # CachyOS publishes a prebuilt librewolf package (the AUR -bin name is not in
@@ -229,6 +233,9 @@ e2fsprogs
 cryptsetup
 exfatprogs
 ntfsprogs
+# ntfs-3g is the userspace NTFS driver udisks/Thunar use to mount Windows
+# volumes read-write; ntfsprogs alone only supplies the formatting/repair tools.
+ntfs-3g
 f2fs-tools
 xfsprogs
 

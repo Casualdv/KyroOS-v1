@@ -3,7 +3,7 @@
 # KyroOS — QEMU/OVMF boot test
 #
 #   ./test-qemu.sh [--headless] [--tcg] [--iso PATH] [--memory 4G] [--smp 4]
-#                  [--timeout SECONDS] [--check|--no-check]
+#                  [--vga virtio|std] [--timeout SECONDS] [--check|--no-check]
 #
 # Boots the newest ./out/kyroos-*.iso under UEFI with a serial log. In
 # --headless mode it asserts that the boot actually reached a graphical
@@ -27,6 +27,7 @@ LOG="$LOGS/qemu-boot.log"
 ISO=""
 MEMORY="4G"
 SMP="4"
+VGA="${KYROOS_VGA:-virtio}"
 HEADLESS=0
 FORCE_TCG=0
 TIMEOUT=0
@@ -37,6 +38,7 @@ while [[ $# -gt 0 ]]; do
         --iso)      ISO="$2"; shift 2 ;;
         --memory|-m) MEMORY="$2"; shift 2 ;;
         --smp)      SMP="$2"; shift 2 ;;
+        --vga)      VGA="$2"; shift 2 ;;
         --timeout)  TIMEOUT="$2"; shift 2 ;;
         --headless) HEADLESS=1; shift ;;
         --tcg)      FORCE_TCG=1; shift ;;
@@ -104,14 +106,22 @@ else
 fi
 
 # --------------------------------------------------------------- display
+# Arch splits QEMU's display devices into optional packages, so a machine with
+# only qemu-system-x86 has -vga std but no virtio-vga. Ask QEMU what it has and
+# fall back instead of failing the boot test on a missing device.
+if [[ "$VGA" == "virtio" ]] && \
+   ! qemu-system-x86_64 -device help 2>/dev/null | grep -qi 'name "virtio-vga'; then
+    warn "this QEMU build has no virtio-vga; falling back to -vga std"
+    VGA="std"
+fi
+log "display: -vga $VGA"
+
 if (( HEADLESS == 1 )); then
-    # -vga std is in every qemu-system-x86 build. The boot assertion only needs
-    # serial output; virtio-gpu is an optional device package on Arch.
-    DISPLAY_ARGS=(-vga std -display none)
+    DISPLAY_ARGS=(-vga "$VGA" -display none)
     [[ "$CHECK" == "-1" ]] && CHECK=1
     log "headless: serial log + boot assertions"
 else
-    DISPLAY_ARGS=(-vga std -display gtk)
+    DISPLAY_ARGS=(-vga "$VGA" -display gtk)
     [[ "$CHECK" == "-1" ]] && CHECK=0
 fi
 

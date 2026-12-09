@@ -1,4 +1,4 @@
-# KyroOS V1.3.0
+# KyroOS V1.4.0
 
 A reproducible, `archiso`-built **CachyOS x86-64-v3 gaming desktop** for
 hybrid-GPU laptops and 4–8 GB low-end machines. It boots into a pitch-black
@@ -7,8 +7,8 @@ small, and provides a compact native control surface over a fully transparent
 Arch system.
 
 - OS id / hostname / unit prefix / install dir: `kyroos`
-- Version: **V1.3.0** (`VERSION_ID=1.3.0`), release scheme `VX.Y.Z`
-- ISO: `kyroos-1.3.0-x86_64.iso`
+- Version: **V1.4.0** (`VERSION_ID=1.4.0`), release scheme `VX.Y.Z`
+- ISO: `kyroos-1.4.0-x86_64.iso`
 - Live user: `live` / `live`, passwordless sudo
 - Desktop: Hyprland + Waybar + kitty/foot + fuzzel + mako + nwg-dock
 - Installer: Express whole-disk appliance, or Custom archinstall for manual or
@@ -36,10 +36,15 @@ sudo pacman -S --needed archiso arch-install-scripts squashfs-tools libisoburn \
 chmod +x build.sh test-qemu.sh tools/*.sh
 
 sudo ./build.sh
-./test-qemu.sh                            # interactive UEFI/KVM boot
-./test-qemu.sh --headless --timeout 90    # asserts graphical + greetd
+./test-qemu.sh                                   # interactive UEFI/KVM boot
+./test-qemu.sh --headless --vga virtio --timeout 90   # asserts graphical + greetd
 less ./logs/qemu-boot.log
 ```
+
+`test-qemu.sh` uses `-vga virtio` when the host's QEMU build exposes
+`virtio-vga` (Arch ships it in `qemu-hw-display-virtio-vga`), and prints a
+warning and falls back to `-vga std` when it does not. The assertion never
+depends on the GPU model: it reads state from the serial console.
 
 `build.sh` performs:
 
@@ -53,9 +58,11 @@ less ./logs/qemu-boot.log
    of every package;
 6. `mkarchiso -v -w ./work -o ./out ./profile`.
 
-GitHub Actions: **Actions → build-iso → Run workflow**. The workflow builds the
-ISO, runs `./test-qemu.sh --headless --memory 4G --smp 4 --timeout 90`, and
-uploads the ISO, `SHA256SUMS` and `logs/qemu-boot.log`.
+GitHub Actions: `on: push` runs the **15-second lint job** only
+(`bash -n`, `py_compile`, pacman.conf and AUR-manifest rules). The full ISO job
+runs on **Actions → build-iso → Run workflow** or on a `v*` tag: it builds the
+ISO, runs `./test-qemu.sh --headless --vga virtio --memory 4G --smp 4 --timeout 90`,
+and uploads the ISO, `SHA256SUMS` and `logs/qemu-boot.log`.
 
 ---
 
@@ -68,8 +75,8 @@ kyroos/
 ├── tools/validate-packages.sh
 ├── tools/fetch-artifact.ps1 parallel GitHub-artifact downloader (Windows)
 └── profile/
-    ├── profiledef.sh        identity, bootmodes, cmdline, 38 file modes
-    ├── packages.x86_64      183 packages
+    ├── profiledef.sh        identity, bootmodes, cmdline, 39 file modes
+    ├── packages.x86_64      188 packages
     ├── pacman.conf          cachyos-v3 → core-v3 → extra-v3 → cachyos → Arch
     ├── efiboot/             normal + Safe Graphics systemd-boot entries
     ├── syslinux/            BIOS normal + Safe Graphics entries
@@ -151,6 +158,19 @@ dGPU is reported as 0 W without being woken.
 - **MangoHud:** top-left FPS, avg/1%/0.1% lows, frame-time graph, CPU/GPU temp,
   GPU power, RAM/VRAM. `Shift_R+F12`; `Alt+R` forwards the right-shift shortcut.
 - **PipeWire:** 48 kHz, quantum 128–1024, no EasyEffects daemon.
+- **Laptop function keys:** volume, mic mute, brightness and media keys are
+  bound; level changes go through `kyroos-osd`, which draws a block progress bar
+  in a mako notification and replaces that same notification on key repeat.
+- **Screenshots:** `Print` copies a selected area to the clipboard; `Shift+Print`
+  opens the same capture in **swappy** for cropping/annotation; `Super+P` runs
+  `hyprpicker` and copies the colour under the cursor.
+- **Thunar:** right-click actions for *Open Terminal Here* (`kitty`),
+  *Run with Dedicated GPU* (`prime-run`) and *Extract Archive* (`file-roller`).
+  `gvfs-mtp`, `ntfs-3g`, `exfatprogs` and `thunar-volman` make Android phones,
+  NTFS Windows volumes and exFAT sticks mount on click.
+- **LibreWolf:** shipped as `librewolf` (firefox only as a build-time fallback),
+  `MOZ_ENABLE_WAYLAND=1`, and VA-API decode enabled through
+  `/usr/lib/librewolf/defaults/pref/kyroos-vaapi.js`.
 
 | Input | Action |
 |---|---|
@@ -159,7 +179,8 @@ dGPU is reported as 0 W without being woken.
 | `Super+B` / `E` / `I` | LibreWolf / Thunar / Settings |
 | `Super+C` / `F` / `V` | close / fullscreen / float |
 | `Super+1…9`, `Super+Shift+1…9` | workspace / move window |
-| `Print` | area screenshot to clipboard |
+| `Print` / `Shift+Print` | area screenshot to clipboard / annotate in swappy |
+| `Super+P` | colour picker |
 | `Super+Shift+V` | clipboard history |
 | `Alt+R` / `Shift_R+F12` | MangoHud |
 | `Super+Escape` | power menu |
@@ -171,13 +192,16 @@ dGPU is reported as 0 W without being woken.
 Native Python + GTK3; exits completely when closed. Starts once via
 `--autostart` + a flag file; reopen from the dock/desktop.
 
-1. **System & honest notices** — CPU, GPU(s), RAM tier, kernel, live
-   connectivity, Connect-to-Wi-Fi, Hybrid GPU notice, “nothing touches your
-   internal SSD until Install KyroOS”, Secure Boot/dual-boot guardrails.
-2. **15 essential keys** — categorized cheat sheet with Try It buttons.
-3. **Optional gaming/peripherals** — Steam, Lutris, Heroic, Prism, ProtonUp-Qt,
-   Vesktop, GPU Screen Recorder; controller udev/xpadneo/Piper behind an
-   explicit idle-RAM warning. Skip installs nothing.
+1. **System & honest notices** — connectivity check and **Connect to Wi-Fi**
+   button first, then CPU, GPU(s), RAM tier, kernel, Hybrid GPU notice,
+   “nothing touches your internal SSD until Install KyroOS”, Secure Boot and
+   dual-boot guardrails.
+2. **15 essential keys** — categorized cheat sheet with Try It buttons
+   (including `Print` / `Shift+Print` / `Super+P`).
+3. **Optional apps** — grouped *Gaming* (Steam, Lutris, Heroic, Prism,
+   ProtonUp-Qt, Vesktop, GPU Screen Recorder), *Creator & study* (OBS Studio,
+   LibreOffice Fresh) and *Controllers* (udev rules, xpadneo, Piper) behind an
+   explicit idle-RAM warning. A prominent **Skip** installs nothing.
 4. **Install** — Express or Custom, with the erase warning repeated.
 
 ## Searchable Settings (`kyroos-settings`, `Super+I`)
@@ -186,8 +210,10 @@ Single GTK3 window, live search across 7 categories:
 
 1. **Graphics & GPU mode** — Hybrid / Dedicated / Integrated, VRAM + D3cold
    telemetry without waking a sleeping GPU.
-2. **Performance & thermals** — power profile, boost, scx_lavd/scx_bpfland,
-   80/86/90 °C Ryzen ceiling.
+2. **Performance & thermals** — live **AC / Gaming Mode** vs
+   **Battery / Cool Mode** line, a **Forced Cool Mode** switch (caps turbo and
+   keeps the dGPU asleep even while plugged in), power profile, boost,
+   scx_lavd/scx_bpfland, 80/86/90 °C Ryzen ceiling.
 3. **Display & refresh** — `hyprctl monitors -j`, mode/Hz/scale/VRR, night light.
 4. **Audio, network, Bluetooth** — pavucontrol, nm-connection-editor, blueman,
    Wi-Fi/Bluetooth switches.
@@ -226,6 +252,7 @@ resize is not.
 ```bash
 kyroos-doctor
 kyroos-doctor --strict   # nonzero on failed checks
+kyroos-doctor --no-log   # terminal only
 ```
 
 Reports kernel + sched_ext/scx, RAM/ZRAM/tier, GPU mode + Vulkan ICDs + NVIDIA
@@ -233,11 +260,16 @@ runtime state (without waking a suspended GPU), PipeWire/WirePlumber, Wi-Fi,
 Bluetooth, Secure Boot (`mokutil`), root filesystem, Snapper configs, Limine
 config and failed systemd units.
 
+Every run is also persisted, with ANSI colour stripped:
+`/var/log/kyroos/doctor.log` (latest) and `/var/log/kyroos/doctor-YYYYmmdd-HHMMSS.log`.
+When `/var/log` is not writable and passwordless sudo is unavailable, the copy
+goes to `~/.local/state/kyroos` instead of failing.
+
 ---
 
 ## Packages and substitutions
 
-**183 packages**, all resolved against the live `cachyos-v3`,
+**188 packages**, all resolved against the live `cachyos-v3`,
 `cachyos-core-v3`, `cachyos-extra-v3`, `cachyos`, `core`, `extra` and
 `multilib` databases.
 
@@ -265,14 +297,14 @@ ISO initramfs.
 
 | Check | Result |
 |---|---|
-| Manifest | **183 / 183** names present in real repo databases |
-| Shell syntax | every bash script + `profiledef.sh` pass `bash -n` |
+| Manifest | **188 / 188** names present in real repo databases |
+| Shell syntax | 33 bash scripts + `profiledef.sh` pass `bash -n` |
 | Python syntax | welcome/settings/fullscreen-watch/install-kyroos pass `py_compile` |
 | Line endings | LF only |
-| File modes | all `file_permissions` targets present; scripts 0755 |
+| File modes | 39 `file_permissions` targets, 0 missing; scripts 0755 |
 | ISO structure (previous build) | ISO9660 PVD, El Torito, hybrid MBR, EFI `BOOTX64.EFI`, `isolinux.bin`, `airootfs.sfs`, kernel + initramfs |
-| **CI boot test** | **run [48160017248](https://github.com/Casualdv/KyroOS-v1/actions/runs/48160017248) passed**: QEMU + OVMF UEFI, `-m 4G -smp 4`, KVM, graphical target active, greetd active, session launcher reached Hyprland, Hyprland still alive after 3 s |
-| Release artifact | `kyroos-1.3.0-x86_64.iso`, 3.8 GiB, SHA-256 `b36253253f008dce45c58c29a26575a46b7c70a00ff3fd927fdacd94c7e02b1c` |
+| CI boot test (V1.3.0 baseline) | run [48160017248](https://github.com/Casualdv/KyroOS-v1/actions/runs/48160017248) passed: QEMU + OVMF UEFI, KVM, graphical target, greetd, session launcher, Hyprland alive after 3 s |
+| CI boot test (V1.4.0) | pending — the run URL and ISO SHA-256 are recorded here once the V1.4.0 build passes |
 
 The boot assertion is deliberately journal-independent. `systemd-sysctl` sets
 `kernel.printk=4`, which drops info-level kernel messages, so journald text never
@@ -281,9 +313,10 @@ real unit state (`graphical`, `greetd`, pending jobs, failed units, section log)
 straight to `/dev/ttyS0` 20 s after boot, and `start-hyprland-smart` writes
 `KYROOS_SESSION` / `KYROOS_HYPRLAND_ALIVE` to the same device.
 
-**Not yet verified:** V1.3.0 booting on bare metal; GTK runtime; Waybar/dock
-behaviour; PipeWire quantum; express partitioning; Limine snapshot restore;
-NVIDIA D3cold on the reference laptop; <380 MB idle RAM; game frametimes.
+**Not yet verified:** V1.4.0 booting on bare metal; GTK runtime; Waybar/dock
+behaviour; OSD rendering; PipeWire quantum; express partitioning; Limine
+snapshot restore; NVIDIA D3cold on the reference laptop; <380 MB idle RAM;
+game frametimes.
 
 ---
 
@@ -298,17 +331,26 @@ sudo ./build.sh
 
 # boot test: interactive, then the CI assertions
 ./test-qemu.sh
-./test-qemu.sh --headless --memory 4G --smp 4 --timeout 90
+./test-qemu.sh --headless --vga virtio --memory 4G --smp 4 --timeout 90
 
 # checksum of the produced image
-sha256sum out/kyroos-1.3.0-x86_64.iso
+sha256sum out/kyroos-1.4.0-x86_64.iso
+```
+
+GitHub flow:
+
+```bash
+git push origin main                 # triggers the 15-second lint job only
+git tag -a v1.4.0 -m "KyroOS V1.4.0"
+git push origin v1.4.0               # triggers the full ISO build + boot test
 ```
 
 First boot on an installed KyroOS:
 
 ```bash
-kyroos-doctor            # plain-language health report
+kyroos-doctor            # plain-language health report (also logged)
 kyroos-doctor --strict   # exit 1 if a critical check fails
+kyroos-doctor --no-log   # terminal only
 kyroos-settings          # searchable settings (Super+I)
 kyroos-welcome           # reopen the onboarding wizard
 ```

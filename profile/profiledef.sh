@@ -11,11 +11,11 @@
 ########################################################################
 
 iso_name="kyroos"
-iso_label="KYROOS_130"
+iso_label="KYROOS_140"
 iso_publisher="KyroOS <https://github.com/Casualdv/KyroOS-v1>"
-iso_application="KyroOS V1.3.0 Live / Install Medium (x86-64-v3)"
+iso_application="KyroOS V1.4.0 Live / Install Medium (x86-64-v3)"
 # VX.Y.Z release naming, matching os-release VERSION_ID.
-iso_version="1.3.0"
+iso_version="1.4.0"
 
 install_dir="kyroos"
 arch="x86_64"
@@ -89,6 +89,7 @@ file_permissions=(
   ["/usr/local/bin/kyroos-doctor"]="0:0:755"
   ["/usr/local/bin/kyroos-archinstall"]="0:0:755"
   ["/usr/local/bin/kyroos-boot-report"]="0:0:755"
+  ["/usr/local/bin/kyroos-osd"]="0:0:755"
   ["/usr/local/bin/kyroos-cpu-status"]="0:0:755"
   ["/usr/local/bin/kyroos-dock"]="0:0:755"
   ["/usr/local/bin/kyroos-fullscreen-watch"]="0:0:755"

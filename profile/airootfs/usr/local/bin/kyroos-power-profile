@@ -18,12 +18,33 @@
 set -uo pipefail
 
 STATE="${1:-}"
-if [[ "$STATE" != "ac" && "$STATE" != "battery" ]]; then
-    echo "usage: ${0##*/} {ac|battery}" >&2
+if [[ "$STATE" != "ac" && "$STATE" != "battery" && "$STATE" != "auto" ]]; then
+    echo "usage: ${0##*/} {ac|battery|auto}" >&2
     exit 2
 fi
 
 log() { printf '[kyroos-power] %s\n' "$*"; }
+
+# auto: resolve the current supply before applying anything.
+if [[ "$STATE" == "auto" ]]; then
+    STATE=battery
+    for p in /sys/class/power_supply/*/type; do
+        [[ -r "$p" ]] || continue
+        [[ "$(cat "$p" 2>/dev/null)" == "Mains" ]] || continue
+        [[ "$(cat "${p%type}online" 2>/dev/null)" == "1" ]] && STATE=ac
+    done
+    log "auto-detected: $STATE"
+fi
+
+# Forced Cool Mode from KyroOS Settings wins over the AC state: it is an
+# explicit "quiet now" request, not a guess.
+if [[ -e /etc/kyroos/cool-mode ]]; then
+    [[ "$STATE" == "ac" ]] && log "cool-mode forced; overriding AC"
+    STATE=battery
+fi
+
+mkdir -p /run/kyroos 2>/dev/null || true
+printf '%s\n' "$STATE" >/run/kyroos/power 2>/dev/null || true
 
 # --- power-profiles-daemon ------------------------------------------------
 if command -v powerprofilesctl >/dev/null 2>&1; then

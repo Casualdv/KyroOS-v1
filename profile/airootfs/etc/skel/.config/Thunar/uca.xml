@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<actions>
+  <action>
+    <icon>utilities-terminal</icon>
+    <name>Open Terminal Here</name>
+    <submenu></submenu>
+    <unique-id>kyroos-uca-terminal</unique-id>
+    <command>kitty --directory %f</command>
+    <description>Open a KyroOS terminal in this folder</description>
+    <range></range>
+    <patterns>*</patterns>
+    <directories/>
+  </action>
+  <action>
+    <icon>applications-games</icon>
+    <name>Run with Dedicated GPU</name>
+    <submenu></submenu>
+    <unique-id>kyroos-uca-prime-run</unique-id>
+    <command>prime-run %f</command>
+    <description>Offload this program to the NVIDIA GPU (hybrid laptops)</description>
+    <range></range>
+    <patterns>*</patterns>
+    <other-files/>
+    <text-files/>
+  </action>
+  <action>
+    <icon>package-x-generic</icon>
+    <name>Extract Archive</name>
+    <submenu></submenu>
+    <unique-id>kyroos-uca-extract</unique-id>
+    <command>file-roller -h %f</command>
+    <description>Extract this archive into the current folder</description>
+    <range></range>
+    <patterns>*.7z;*.zip;*.tar;*.tar.gz;*.tgz;*.tar.xz;*.tar.zst;*.tar.bz2;*.rar</patterns>
+    <other-files/>
+  </action>
+</actions>

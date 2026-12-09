@@ -73,6 +73,23 @@ def write(path, text):
         return False
 
 
+def power_source():
+    """'ac', 'battery', or '' when the machine has no battery."""
+    state = read("/run/kyroos/power", "")
+    if state in ("ac", "battery"):
+        return state
+    base = "/sys/class/power_supply"
+    try:
+        for name in sorted(os.listdir(base)):
+            d = os.path.join(base, name)
+            if read(os.path.join(d, "type")) != "Mains":
+                continue
+            return "ac" if read(os.path.join(d, "online")) == "1" else "battery"
+    except OSError:
+        pass
+    return ""
+
+
 class Settings(Gtk.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
@@ -361,6 +378,15 @@ class Settings(Gtk.Application):
 
     # -------------------------------------------------------- performance
     def build_performance(self, page, box):
+        self.power_mode_label = self.add_value(
+            box, page, "Power Mode", "AC = uncapped; battery = cool and quiet.",
+            "ac battery cool gaming mode boost uncapped tegra", self._power_mode_text())
+        self.add_switch(
+            box, page, "Forced Cool Mode",
+            "Cap turbo and keep the dGPU asleep even while plugged in.",
+            "cool quiet battery fan force thermal", 
+            lambda: os.path.exists("/etc/kyroos/cool-mode"), self.set_cool_mode)
+
         prof = ""
         r = sh(["powerprofilesctl", "get"], timeout=2)
         if r.returncode == 0:
@@ -403,6 +429,26 @@ class Settings(Gtk.Application):
         if value:
             sh(["powerprofilesctl", "set", value], timeout=3)
 
+    def _power_mode_text(self):
+        forced = os.path.exists("/etc/kyroos/cool-mode")
+        src = power_source()
+        if forced:
+            return "Cool Mode · forced · turbo capped · dGPU sleep"
+        if src == "battery":
+            return "Battery / Cool Mode · turbo capped · dGPU sleep"
+        if src == "ac":
+            return "AC / Gaming Mode · uncapped boost · scx_lavd"
+        return "Desktop · uncapped"
+
+    def set_cool_mode(self, state):
+        if state:
+            self.privileged(["sh", "-c",
+                             "mkdir -p /etc/kyroos && : > /etc/kyroos/cool-mode && "
+                             "kyroos-power-profile battery"])
+        else:
+            self.privileged(["sh", "-c",
+                             "rm -f /etc/kyroos/cool-mode && kyroos-power-profile auto"])
+
     def set_turbo(self, state):
         if os.path.exists("/sys/devices/system/cpu/cpufreq/boost"):
             path = "/sys/devices/system/cpu/cpufreq/boost"
@@ -417,6 +463,8 @@ class Settings(Gtk.Application):
     def refresh_performance(self):
         if not hasattr(self, "telemetry_power"):
             return
+        if getattr(self, "power_mode_label", None) is not None:
+            self.power_mode_label.set_text(self._power_mode_text())
         gov = read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", "?")
         epp = read("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference", "?")
         boost = read("/sys/devices/system/cpu/cpufreq/boost", "")

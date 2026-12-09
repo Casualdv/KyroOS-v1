@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# KyroOS — on-screen display for hardware keys.
+#
+#   kyroos-osd volume up|down|mute
+#   kyroos-osd mic mute
+#   kyroos-osd brightness up|down
+#
+# Mako has no native progress widget, so the bar is drawn with block glyphs.
+# The notification is replaced in place through the D-Bus replaces_id, which
+# keeps a volume key repeat from stacking ten notifications.
+set -uo pipefail
+
+KIND="${1:-volume}"
+ACTION="${2:-}"
+RUNDIR="${XDG_RUNTIME_DIR:-/tmp}"
+IDFILE="$RUNDIR/kyroos-osd.id"
+
+bar() {
+    local pct="${1:-0}" filled i out=""
+    (( pct < 0 )) && pct=0
+    (( pct > 100 )) && pct=100
+    filled=$(( (pct + 5) / 10 ))
+    (( filled > 10 )) && filled=10
+    for ((i = 0; i < 10; i++)); do
+        if (( i < filled )); then out+="█"; else out+="░"; fi
+    done
+    printf '%s' "$out"
+}
+
+send() { # send <title> <body> <icon>
+    local title="$1" body="$2" icon="$3" id=0 out=""
+    [[ -r "$IDFILE" ]] && id="$(cat "$IDFILE" 2>/dev/null || echo 0)"
+    if command -v gdbus >/dev/null 2>&1; then
+        out="$(gdbus call --session \
+            --dest org.freedesktop.Notifications \
+            --object-path /org/freedesktop/Notifications \
+            --method org.freedesktop.Notifications.Notify \
+            "KyroOS" "$id" "$icon" "$title" "$body" "[]" "{}" 1400 2>/dev/null)" || out=""
+        id="$(printf '%s' "$out" | sed -n 's/.*uint32 \([0-9]\+\).*/\1/p')"
+        [[ -n "$id" ]] && printf '%s' "$id" >"$IDFILE" 2>/dev/null
+    fi
+    if [[ -z "$out" ]] && command -v notify-send >/dev/null 2>&1; then
+        notify-send -a KyroOS -i "$icon" -t 1400 "$title" "$body" 2>/dev/null || true
+    fi
+}
+
+vol_pct() { wpctl get-volume "$1" 2>/dev/null | awk '{printf "%d", $2 * 100}'; }
+vol_muted() { wpctl get-volume "$1" 2>/dev/null | grep -q MUTED; }
+
+case "$KIND" in
+    volume)
+        case "$ACTION" in
+            up)   wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+ >/dev/null 2>&1 ;;
+            down) wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- >/dev/null 2>&1 ;;
+            mute) wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle >/dev/null 2>&1 ;;
+            *)    echo "usage: kyroos-osd volume up|down|mute" >&2; exit 2 ;;
+        esac
+        pct="$(vol_pct @DEFAULT_AUDIO_SINK@)"; pct="${pct:-0}"
+        if vol_muted @DEFAULT_AUDIO_SINK@; then
+            send "Volume muted" "$(bar 0)" audio-volume-muted
+        else
+            send "Volume ${pct}%" "$(bar "$pct")" audio-volume-high
+        fi
+        ;;
+    mic)
+        [[ "$ACTION" == "mute" ]] || { echo "usage: kyroos-osd mic mute" >&2; exit 2; }
+        wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle >/dev/null 2>&1
+        if vol_muted @DEFAULT_AUDIO_SOURCE@; then
+            send "Microphone muted" "$(bar 0)" microphone-sensitivity-muted
+        else
+            send "Microphone live" "$(bar "$(vol_pct @DEFAULT_AUDIO_SOURCE@)")" microphone-sensitivity-high
+        fi
+        ;;
+    brightness)
+        case "$ACTION" in
+            up)   brightnessctl set 5%+ >/dev/null 2>&1 ;;
+            down) brightnessctl set 5%- >/dev/null 2>&1 ;;
+            *)    echo "usage: kyroos-osd brightness up|down" >&2; exit 2 ;;
+        esac
+        pct="$(brightnessctl -m 2>/dev/null | awk -F, '{gsub(/%/, "", $4); print $4}')"
+        if [[ -n "$pct" ]]; then
+            send "Brightness ${pct}%" "$(bar "$pct")" display-brightness-high
+        else
+            send "Brightness" "No backlight device on this machine" display-brightness-medium
+        fi
+        ;;
+    *)
+        echo "usage: kyroos-osd {volume|mic|brightness} ..." >&2
+        exit 2
+        ;;
+esac

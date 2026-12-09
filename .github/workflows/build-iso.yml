@@ -1,9 +1,10 @@
 name: build-iso
 
-# On-demand ISO build. This is the reproducible environment the project ships
-# with: an Arch container has mkarchiso, pacman and the toolchain, which is
-# exactly what build.sh requires. It also means anyone can produce a byte-for-
-# byte-comparable artifact without owning an Arch machine.
+# Two lanes:
+#   * every push to main / any v* tag  -> 15-second lint (no ISO build)
+#   * manual dispatch or a v* tag      -> full mkarchiso + QEMU/OVMF boot test
+# ISO builds take ~11 minutes and 4 GB of runner disk, so they never run on a
+# normal commit; a tag is the deliberate "cut a release" signal.
 on:
   workflow_dispatch:
     inputs:
@@ -11,12 +12,72 @@ on:
         description: "Artifact retention (days)"
         required: false
         default: "14"
+  push:
+    branches: [main]
+    tags: ["v*"]
 
 permissions:
   contents: read
 
 jobs:
+  # ---------------------------------------------------------------- lint
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Shell syntax
+        run: |
+          fail=0
+          for f in build.sh test-qemu.sh tools/*.sh profile/profiledef.sh \
+                   profile/airootfs/root/customize_airootfs.sh \
+                   profile/airootfs/usr/local/bin/*; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              *.sh) ;;
+              *) head -1 "$f" | grep -q bash || continue ;;
+            esac
+            bash -n "$f" || fail=1
+          done
+          exit $fail
+
+      - name: Python syntax
+        run: |
+          python3 -m py_compile \
+            profile/airootfs/usr/local/bin/kyroos-welcome \
+            profile/airootfs/usr/local/bin/kyroos-settings \
+            profile/airootfs/usr/local/bin/kyroos-fullscreen-watch \
+            profile/airootfs/usr/local/bin/install-kyroos
+          find profile/airootfs/usr/local/bin -name __pycache__ -type d -exec rm -rf {} +
+          echo "python ok"
+
+      - name: Repository and manifest rules
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          conf = open("profile/pacman.conf", encoding="utf-8").read()
+          assert "[cachyos-v3]" in conf, "pacman.conf: missing [cachyos-v3]"
+          assert re.search(r"^\s*ParallelDownloads\s*=\s*15\s*$", conf, re.M), \
+              "pacman.conf: ParallelDownloads must be 15"
+          print("pacman.conf ok")
+          PY
+
+          # AUR-only names must never reach mkarchiso; paru installs them at
+          # runtime from the Welcome wizard instead.
+          banned='^(heroic-games-launcher-bin|vesktop-bin|gpu-screen-recorder-gtk|xpadneo-dkms|game-devices-udev|cachyos-ananicy-rules-git|paru-bin|librewolf-bin|proton-cachyos|ryzenadj|limine-snapper-sync|limine-mkinitcpio-hook|ntfsprogs-plus)$'
+          if grep -vE '^[[:space:]]*(#|$)' profile/packages.x86_64 | grep -qE "$banned"; then
+            echo "AUR-only package found in profile/packages.x86_64:"
+            grep -vE '^[[:space:]]*(#|$)' profile/packages.x86_64 | grep -E "$banned"
+            exit 1
+          fi
+          echo "packages.x86_64 ok"
+
+  # --------------------------------------------------------------- build
   build:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     container:
       image: archlinux:latest
@@ -33,7 +94,7 @@ jobs:
           pacman -Syu --noconfirm --needed \
             archiso arch-install-scripts squashfs-tools libisoburn \
             dosfstools mtools syslinux git curl rsync openssl gnupg base-devel sudo which python \
-            qemu-system-x86 edk2-ovmf
+            qemu-system-x86 qemu-hw-display-virtio-vga qemu-hw-display-virtio-gpu edk2-ovmf
 
       - name: Import CachyOS signing key (isolated keyring is built by build.sh)
         run: |
@@ -48,14 +109,16 @@ jobs:
 
       - name: Validate scripts
         run: |
-          for f in build.sh test-qemu.sh tools/*.sh \
+          fail=0
+          for f in build.sh test-qemu.sh tools/*.sh profile/profiledef.sh \
                    profile/airootfs/root/customize_airootfs.sh \
                    profile/airootfs/usr/local/bin/*; do
+            [ -f "$f" ] || continue
             case "$f" in
-              *kyroos-welcome|*kyroos-settings|*kyroos-fullscreen-watch|*install-kyroos) continue ;;
-              *.py) continue ;;
+              *.sh) ;;
+              *) head -1 "$f" | grep -q bash || continue ;;
             esac
-            bash -n "$f"
+            bash -n "$f" || fail=1
           done
           python -m py_compile \
             profile/airootfs/usr/local/bin/kyroos-welcome \
@@ -63,6 +126,7 @@ jobs:
             profile/airootfs/usr/local/bin/kyroos-fullscreen-watch \
             profile/airootfs/usr/local/bin/install-kyroos
           find profile/airootfs/usr/local/bin -name __pycache__ -type d -exec rm -rf {} +
+          [ "$fail" -eq 0 ]
           echo "syntax ok"
 
       - name: Build ISO
@@ -78,7 +142,9 @@ jobs:
       - name: Boot smoke test (QEMU + OVMF UEFI)
         run: |
           # KVM is available on the runner; 90s is enough to reach graphical.
-          ./test-qemu.sh --headless --memory 4G --smp 4 --timeout 90
+          # --vga virtio is used when the runner's QEMU has virtio-vga; the
+          # script falls back to std and says so instead of failing.
+          ./test-qemu.sh --headless --vga virtio --memory 4G --smp 4 --timeout 90
 
       - name: Checksums
         run: |
@@ -100,7 +166,7 @@ jobs:
             out/*.sha256
             out/SHA256SUMS
             logs/qemu-boot.log
-          retention-days: ${{ github.event.inputs.retention_days }}
+          retention-days: ${{ github.event.inputs.retention_days || '14' }}
           if-no-files-found: warn
 
       - name: Upload build logs on failure
