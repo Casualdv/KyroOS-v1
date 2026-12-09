@@ -36,8 +36,9 @@ sudo pacman -S --needed archiso arch-install-scripts squashfs-tools libisoburn \
 chmod +x build.sh test-qemu.sh tools/*.sh
 
 sudo ./build.sh
-./test-qemu.sh                       # interactive UEFI/KVM boot
-./test-qemu.sh --headless --timeout 300   # asserts graphical + greetdless ./logs/qemu-boot.log
+./test-qemu.sh                            # interactive UEFI/KVM boot
+./test-qemu.sh --headless --timeout 90    # asserts graphical + greetd
+less ./logs/qemu-boot.log
 ```
 
 `build.sh` performs:
@@ -53,8 +54,8 @@ sudo ./build.sh
 6. `mkarchiso -v -w ./work -o ./out ./profile`.
 
 GitHub Actions: **Actions → build-iso → Run workflow**. The workflow builds the
-ISO, runs `./test-qemu.sh --headless --timeout 300`, and uploads the ISO,
-`SHA256SUMS` and `logs/qemu-boot.log`.
+ISO, runs `./test-qemu.sh --headless --memory 4G --smp 4 --timeout 90`, and
+uploads the ISO, `SHA256SUMS` and `logs/qemu-boot.log`.
 
 ---
 
@@ -67,7 +68,7 @@ kyroos/
 ├── tools/validate-packages.sh
 ├── tools/fetch-artifact.ps1 parallel GitHub-artifact downloader (Windows)
 └── profile/
-    ├── profiledef.sh        identity, bootmodes, cmdline, 37 file modes
+    ├── profiledef.sh        identity, bootmodes, cmdline, 38 file modes
     ├── packages.x86_64      183 packages
     ├── pacman.conf          cachyos-v3 → core-v3 → extra-v3 → cachyos → Arch
     ├── efiboot/             normal + Safe Graphics systemd-boot entries
@@ -101,8 +102,12 @@ kyroos/
   `TimeoutStartSec=5s`, with no ordering against greetd.
 - greetd auto-logs `live` into `start-hyprland-smart` on `vt = 1`; installed
   systems use `tuigreet`.
-- The boot test asserts `Reached target Graphical Interface`, a greetd start,
-  and a `KYROOS_SESSION` marker written to `/dev/kmsg` by the session launcher.
+- The boot test asserts the live unit state, not journal text: a 20-second
+  oneshot (`kyroos-boot-report.service`) writes `graphical`/`greetd` state,
+  pending jobs, failed units and the compositor log directly to `/dev/ttyS0`,
+  while `start-hyprland-smart` writes `KYROOS_SESSION` and
+  `KYROOS_HYPRLAND_ALIVE` to the same device. `/dev/kmsg` cannot be used for
+  this: `kernel.printk=4` drops info-level messages after early boot.
 
 ---
 
@@ -266,7 +271,15 @@ ISO initramfs.
 | Line endings | LF only |
 | File modes | all `file_permissions` targets present; scripts 0755 |
 | ISO structure (previous build) | ISO9660 PVD, El Torito, hybrid MBR, EFI `BOOTX64.EFI`, `isolinux.bin`, `airootfs.sfs`, kernel + initramfs |
-| CI boot test | new in V1.3.0: headless QEMU/OVMF asserts graphical target + greetd + session marker |
+| **CI boot test** | **run [48160017248](https://github.com/Casualdv/KyroOS-v1/actions/runs/48160017248) passed**: QEMU + OVMF UEFI, `-m 4G -smp 4`, KVM, graphical target active, greetd active, session launcher reached Hyprland, Hyprland still alive after 3 s |
+| Release artifact | `kyroos-1.3.0-x86_64.iso`, 3.8 GiB, SHA-256 `b36253253f008dce45c58c29a26575a46b7c70a00ff3fd927fdacd94c7e02b1c` |
+
+The boot assertion is deliberately journal-independent. `systemd-sysctl` sets
+`kernel.printk=4`, which drops info-level kernel messages, so journald text never
+reaches the QEMU serial file. `kyroos-boot-report.service` therefore writes the
+real unit state (`graphical`, `greetd`, pending jobs, failed units, section log)
+straight to `/dev/ttyS0` 20 s after boot, and `start-hyprland-smart` writes
+`KYROOS_SESSION` / `KYROOS_HYPRLAND_ALIVE` to the same device.
 
 **Not yet verified:** V1.3.0 booting on bare metal; GTK runtime; Waybar/dock
 behaviour; PipeWire quantum; express partitioning; Limine snapshot restore;
@@ -277,9 +290,27 @@ NVIDIA D3cold on the reference laptop; <380 MB idle RAM; game frametimes.
 ## Reproducing
 
 ```bash
+# build (Arch host or the GitHub runner)
+sudo pacman -S --needed archiso arch-install-scripts squashfs-tools libisoburn \
+    dosfstools mtools edk2-ovmf qemu-system-x86 git curl rsync openssl gnupg \
+    base-devel sudo which python
 sudo ./build.sh
+
+# boot test: interactive, then the CI assertions
 ./test-qemu.sh
-./test-qemu.sh --headless --timeout 300
+./test-qemu.sh --headless --memory 4G --smp 4 --timeout 90
+
+# checksum of the produced image
+sha256sum out/kyroos-1.3.0-x86_64.iso
+```
+
+First boot on an installed KyroOS:
+
+```bash
+kyroos-doctor            # plain-language health report
+kyroos-doctor --strict   # exit 1 if a critical check fails
+kyroos-settings          # searchable settings (Super+I)
+kyroos-welcome           # reopen the onboarding wizard
 ```
 
 The CI job runs the headless variant. On Windows the built ISO is written to USB
