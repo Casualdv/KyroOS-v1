@@ -306,7 +306,9 @@ ISO initramfs.
 | CI lint (push) | run [48313580172](https://github.com/Casualdv/KyroOS-v1/actions/runs/48313580172): lint job passed in seconds, build job correctly skipped |
 | CI boot test (V1.3.0 baseline) | run [48160017248](https://github.com/Casualdv/KyroOS-v1/actions/runs/48160017248) passed: QEMU + OVMF UEFI, KVM, graphical target, greetd, session launcher, Hyprland alive after 3 s |
 | CI boot test (V1.4.0) | **run [48313658194](https://github.com/Casualdv/KyroOS-v1/actions/runs/48313658194) passed**: `-vga virtio`, KVM, 4 GB / 4 cores; graphical target active, greetd active, session launcher reached Hyprland, Hyprland alive after 3 s |
-| Release artifact | `kyroos-1.4.0-x86_64.iso`, 3.8 GiB, SHA-256 `158a942f775f334147c8301596b0184d5b53669e28abb0c3e190781dd01a1a45` |
+| Tagged release build | run [48316994154](https://github.com/Casualdv/KyroOS-v1/actions/runs/48316994154) — tag `v1.4.0` → `fa9f6d1`: lint + ISO build + boot test all **success**, `-vga virtio` |
+| Release artifact | `kyroos-1.4.0-x86_64.iso`, 3.8 GiB, SHA-256 `5cc15ee9bb321a0e031afd1c021347db044b3f9e505aac3e8bd1f555d875e945` |
+| Pre-tag build (same code) | run [48313658194](https://github.com/Casualdv/KyroOS-v1/actions/runs/48313658194), SHA-256 `158a942f775f334147c8301596b0184d5b53669e28abb0c3e190781dd01a1a45` — differs only because `SOURCE_DATE_EPOCH` follows the commit |
 
 The boot assertion is deliberately journal-independent. `systemd-sysctl` sets
 `kernel.printk=4`, which drops info-level kernel messages, so journald text never
