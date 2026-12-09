@@ -303,8 +303,10 @@ ISO initramfs.
 | Line endings | LF only |
 | File modes | 39 `file_permissions` targets, 0 missing; scripts 0755 |
 | ISO structure (previous build) | ISO9660 PVD, El Torito, hybrid MBR, EFI `BOOTX64.EFI`, `isolinux.bin`, `airootfs.sfs`, kernel + initramfs |
+| CI lint (push) | run [48313580172](https://github.com/Casualdv/KyroOS-v1/actions/runs/48313580172): lint job passed in seconds, build job correctly skipped |
 | CI boot test (V1.3.0 baseline) | run [48160017248](https://github.com/Casualdv/KyroOS-v1/actions/runs/48160017248) passed: QEMU + OVMF UEFI, KVM, graphical target, greetd, session launcher, Hyprland alive after 3 s |
-| CI boot test (V1.4.0) | pending — the run URL and ISO SHA-256 are recorded here once the V1.4.0 build passes |
+| CI boot test (V1.4.0) | **run [48313658194](https://github.com/Casualdv/KyroOS-v1/actions/runs/48313658194) passed**: `-vga virtio`, KVM, 4 GB / 4 cores; graphical target active, greetd active, session launcher reached Hyprland, Hyprland alive after 3 s |
+| Release artifact | `kyroos-1.4.0-x86_64.iso`, 3.8 GiB, SHA-256 `158a942f775f334147c8301596b0184d5b53669e28abb0c3e190781dd01a1a45` |
 
 The boot assertion is deliberately journal-independent. `systemd-sysctl` sets
 `kernel.printk=4`, which drops info-level kernel messages, so journald text never
